@@ -18,6 +18,7 @@ from brain.tools import ToolBox
 from brain.triage import TriageEngine
 from config import DATA_DIR, config, pop_startup_warnings
 from core.bus import EventBus
+from core.hardware import format_gpu_line, get_gpu_snapshot_async
 from core.runtime import (
     EXIT_ALREADY_RUNNING,
     EXIT_CRASH,
@@ -236,6 +237,10 @@ async def run_all(run_dir: Path | None = None, started: int | None = None) -> No
                     llm.status_snapshot() if llm is not None else (config.llm_provider, config.active_model(), False)
                 )
                 state = "running" if (discord_ready or not config.discord_token) else "starting"
+                gpu_snap = await get_gpu_snapshot_async(
+                    config.ollama_base_url,
+                    log_path=config.ollama_log_path or None,
+                )
                 write_status(
                     status_path,
                     state=state,
@@ -249,6 +254,7 @@ async def run_all(run_dir: Path | None = None, started: int | None = None) -> No
                     llm_last_provider=last_prov,
                     llm_last_model=last_mod,
                     llm_fallback_active=fb_active,
+                    gpu=format_gpu_line(gpu_snap),
                 )
                 await asyncio.sleep(10.0)
 

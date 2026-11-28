@@ -116,7 +116,20 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-bottom: 6px;
+}
+
+#gpu-label {
+  text-align: right;
+  word-break: break-word;
+}
+
+.gpu-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  text-align: right;
+  margin-top: -2px;
 }
 
 .dot {

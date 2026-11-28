@@ -35,8 +35,9 @@
         </div>
         <div class="status-line">
           <span>GPU Target</span>
-          <span id="gpu-label">RX 9070 16GB</span>
+          <span id="gpu-label">Detecting...</span>
         </div>
+        <div class="gpu-sub" id="gpu-sub"></div>
       </div>
     </aside>
 
@@ -65,7 +66,7 @@
           <div class="panel-box">
             <div class="metric-label">Voice & VRAM Lease</div>
             <div class="metric-value" id="stat-tts">edge</div>
-            <div style="font-size:0.82rem; color:var(--text-secondary); margin-top:4px;" id="stat-vram">VRAM Idle (16 GB)</div>
+            <div style="font-size:0.82rem; color:var(--text-secondary); margin-top:4px;" id="stat-vram">VRAM Idle</div>
           </div>
         </div>
 
@@ -180,7 +181,7 @@
             <label class="field-label" for="sel-llm-provider">LLM Provider</label>
             <select id="sel-llm-provider">
               <option value="ninerouter">9router (Local Gateway)</option>
-              <option value="ollama">Local Ollama (Radeon RX 9070 16GB)</option>
+              <option value="ollama">Local Ollama</option>
               <option value="openai_compat">Local LM Studio / OpenAI-Compatible</option>
             </select>
 

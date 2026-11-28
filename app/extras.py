@@ -530,6 +530,7 @@ def build_diagnostics(
     preflight: list[CheckResult],
     log_path: Path,
     log_lines: int = 60,
+    gpu_line: str = "",
 ) -> str:
     """Build a redacted diagnostics report for clipboard sharing (never includes API keys)."""
     versions = collect_versions()
@@ -546,6 +547,7 @@ def build_diagnostics(
         f"Versions: Python {versions['python']} | py-cord {versions['py-cord']} | yt-dlp {versions['yt-dlp']}",
         f"LLM source: selected={selected_source or '(use .env)'} | effective={eff_source} | running={running_src}",
         f"LLM model: selected={selected_model or '(use .env)'} | effective={eff_model} | running={running_model}",
+        f"GPU: {gpu_line or status.gpu or 'unknown'}",
         "",
         "--- Pre-flight ---",
     ]

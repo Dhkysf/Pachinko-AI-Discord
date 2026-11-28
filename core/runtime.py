@@ -241,6 +241,7 @@ def write_status(
     llm_last_provider: str = "",
     llm_last_model: str = "",
     llm_fallback_active: bool = False,
+    gpu: str = "",
 ) -> None:
     """Atomically write runtime status.json for the desktop control app."""
     try:
@@ -259,6 +260,7 @@ def write_status(
                 "llm_last_provider": llm_last_provider,
                 "llm_last_model": llm_last_model,
                 "llm_fallback_active": bool(llm_fallback_active),
+                "gpu": gpu,
             },
         )
     except Exception as exc:

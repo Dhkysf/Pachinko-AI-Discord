@@ -13,6 +13,7 @@ from typing import Callable
 
 from PIL import ImageTk
 
+from core.hardware import format_gpu_line, get_gpu_snapshot
 from app.extras import (
     CheckResult,
     backup_database,
@@ -818,6 +819,7 @@ class PachinkoControlApp:
                 selected_model=mdl,
                 bot_running=self._is_bot_active(status),
             )
+            gpu_line = status.gpu or format_gpu_line(get_gpu_snapshot(env["ollama_base_url"]))
             text = build_diagnostics(
                 status=status,
                 selected_source=src,
@@ -826,6 +828,7 @@ class PachinkoControlApp:
                 env_model=env_mdl,
                 preflight=preflight,
                 log_path=self.manager.log_path,
+                gpu_line=gpu_line,
             )
 
             def copy_to_clipboard() -> None:

@@ -127,6 +127,48 @@ function appendEvent(ev) {
   while (log.children.length > 90) log.lastChild.remove();
 }
 
+function renderGpu(gpu) {
+  const lbl = $('#gpu-label');
+  const sub = $('#gpu-sub');
+  if (!lbl) return;
+  if (!gpu) {
+    lbl.textContent = 'Unknown';
+    if (sub) sub.textContent = '';
+    return;
+  }
+  const parts = [esc(gpu.name || 'Unknown')];
+  if (gpu.vram_total_gb != null) parts.push(`${esc(Math.round(gpu.vram_total_gb))} GB`);
+  if (gpu.backend && gpu.backend !== 'unknown') parts.push(esc(gpu.backend));
+  let mainHtml = parts.join(' &middot; ');
+  if (gpu.source === 'windows') {
+    mainHtml += ' <span style="color:var(--text-muted);font-size:0.72rem;">(detected)</span>';
+  }
+  lbl.innerHTML = mainHtml;
+
+  if (!sub) return;
+  if (gpu.source === 'remote') {
+    sub.textContent = 'Remote Ollama';
+  } else if (!gpu.ollama_running) {
+    sub.textContent = 'Ollama not running';
+  } else if (gpu.ollama_model_loaded) {
+    const m = esc(gpu.ollama_model_loaded);
+    const pct = gpu.ollama_gpu_pct;
+    if (pct === 100) {
+      sub.innerHTML = `${m} &middot; 100% GPU`;
+    } else if (pct === 0) {
+      sub.innerHTML = `${m} &middot; CPU only`;
+    } else if (typeof pct === 'number') {
+      sub.innerHTML = `${m} &middot; partly on CPU (${esc(pct)}% GPU)`;
+    } else {
+      sub.innerHTML = m;
+    }
+  } else if (gpu.backend === 'CPU') {
+    sub.textContent = 'CPU only';
+  } else {
+    sub.textContent = 'No model loaded';
+  }
+}
+
 async function loadStatus() {
   const s = await api('/api/status');
   $('#brand-char-name').textContent = `${s.character.display_name} Studio`;
@@ -138,6 +180,7 @@ async function loadStatus() {
   $('#stat-vram').textContent = s.runtime.vram_busy_with
     ? `Busy: ${s.runtime.vram_busy_with}`
     : `Idle (${s.runtime.gpu_vram_gb} GB VRAM)`;
+  renderGpu(s.runtime.gpu);
 
   autonomyPaused = s.autonomy.paused;
   const abtn = $('#btn-toggle-autonomy');

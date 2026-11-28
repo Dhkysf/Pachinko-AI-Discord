@@ -1,4 +1,4 @@
-"""VRAM Coordinator for AMD Radeon RX 9070 (16 GB).
+"""VRAM Coordinator.
 
 Manages GPU memory sharing between Ollama (LLM), local STT/TTS, and Singing Cover (vocal separation + RVC).
 When Singing needs heavy VRAM, the coordinator asks Ollama to unload its model (`keep_alive: 0`)
@@ -42,7 +42,7 @@ class VRAMCoordinator:
                     json={"model": config.ollama_model, "prompt": "", "keep_alive": 0},
                 )
                 if r.status_code == 200:
-                    log.info("VRAM RX 9070: Ollama model '%s' temporarily offloaded.", config.ollama_model)
+                    log.info("VRAM: Ollama model '%s' temporarily offloaded.", config.ollama_model)
                     return True
         except Exception as e:
             log.debug("Ollama offload skipped: %s", e)

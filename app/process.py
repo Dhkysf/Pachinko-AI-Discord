@@ -117,6 +117,7 @@ class BotStatus:
     llm_last_provider: str = ""
     llm_last_model: str = ""
     llm_fallback_active: bool = False
+    gpu: str = ""
 
 
 def format_llm_status(status: BotStatus, default_source: str = "ninerouter") -> str:
@@ -522,6 +523,7 @@ class BotProcessManager:
                 llm_last_provider=str(data.get("llm_last_provider", "") or ""),
                 llm_last_model=str(data.get("llm_last_model", "") or ""),
                 llm_fallback_active=bool(data.get("llm_fallback_active", False)),
+                gpu=str(data.get("gpu", "") or ""),
             )
             self._last_status = status
             return status

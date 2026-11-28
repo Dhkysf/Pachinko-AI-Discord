@@ -18,6 +18,7 @@ from brain.profile import ProfileManager
 from brain.runner import BrainRunner
 from config import VALID_LLM_PROVIDERS, config
 from core.bus import EventBus
+from core.hardware import get_gpu_snapshot_async
 from core.store import Store
 from core.vram import vram_guard
 from heart.engine import HeartEngine
@@ -127,6 +128,15 @@ def create_web_app(
     async def api_status(req: Request):
         _check_auth(req)
         prof = profiles.current
+        gpu = await get_gpu_snapshot_async(
+            config.ollama_base_url,
+            log_path=config.ollama_log_path or None,
+        )
+        eff_vram = (
+            max(1, round(gpu["vram_total_gb"]))
+            if (config.gpu_vram_auto and gpu.get("vram_total_gb") is not None)
+            else config.gpu_vram_gb
+        )
         return {
             "character": {
                 "id": prof.profile_id,
@@ -147,7 +157,8 @@ def create_web_app(
                 "tts_provider": config.tts_provider,
                 "edge_tts_voice": config.edge_tts_voice,
                 "rvc_enabled": config.rvc_enabled,
-                "gpu_vram_gb": config.gpu_vram_gb,
+                "gpu_vram_gb": eff_vram,
+                "gpu": gpu,
                 "vram_busy_with": vram_guard.busy_with,
             },
             "singing": singing.snapshot(),

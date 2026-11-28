@@ -92,6 +92,27 @@ def _csv(name: str, default: str = "") -> tuple[str, ...]:
     return tuple(x.strip() for x in raw.split(",") if x.strip())
 
 
+def _gpu_vram_gb() -> int:
+    raw = os.getenv("GPU_VRAM_GB", "auto").strip().lower()
+    if raw not in ("", "auto"):
+        try:
+            val = int(raw)
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+        _warn_config("Ignoring invalid GPU_VRAM_GB=%r (expected positive integer or 'auto'); using auto.", raw)
+    from core.hardware import detect_gpu
+
+    info = detect_gpu(
+        os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip(),
+        log_path=os.getenv("OLLAMA_LOG_PATH", "").strip() or None,
+    )
+    if info.vram_total_gb is not None:
+        return max(1, round(info.vram_total_gb))
+    return 8
+
+
 @dataclass
 class AppConfig:
     # --- Discord ---
@@ -117,6 +138,7 @@ class AppConfig:
     ollama_base_url: str = field(default_factory=lambda: os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip())
     ollama_model: str = field(default_factory=lambda: os.getenv("OLLAMA_MODEL", "qwen3:8b").strip())
     ollama_keep_alive: str = field(default_factory=lambda: os.getenv("OLLAMA_KEEP_ALIVE", "15m").strip())
+    ollama_log_path: str = field(default_factory=lambda: os.getenv("OLLAMA_LOG_PATH", "").strip())
     llm_temperature: float | None = field(default_factory=lambda: _opt_float("LLM_TEMPERATURE", 0.0, 2.0))
     llm_compact_prompt: bool = field(default_factory=lambda: _bool("LLM_COMPACT_PROMPT", True))
 
@@ -193,8 +215,11 @@ class AppConfig:
     panel_port: int = field(default_factory=lambda: _int("PANEL_PORT", 7878))
     panel_token: str = field(default_factory=lambda: os.getenv("PANEL_TOKEN", "").strip())
 
-    # --- GPU VRAM Budget (RX 9070 = 16 GB) ---
-    gpu_vram_gb: int = field(default_factory=lambda: _int("GPU_VRAM_GB", 16))
+    # --- GPU VRAM Budget ---
+    gpu_vram_auto: bool = field(
+        default_factory=lambda: os.getenv("GPU_VRAM_GB", "auto").strip().lower() in ("", "auto")
+    )
+    gpu_vram_gb: int = field(default_factory=_gpu_vram_gb)
     vram_offload_for_singing: bool = field(default_factory=lambda: _bool("VRAM_OFFLOAD_FOR_SINGING", True))
 
     def active_model(self) -> str:
