@@ -1,4 +1,4 @@
-"""Main Pachinko configuration (optimized for Windows + AMD RX 9070 16GB)."""
+"""Main Pachinko configuration (Windows)."""
 from __future__ import annotations
 
 import logging

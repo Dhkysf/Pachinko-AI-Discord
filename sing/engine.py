@@ -1,9 +1,9 @@
-"""AI Singing Engine (integrated with RX 9070 16GB VRAM Coordinator).
+"""AI Singing Engine (integrated with GPU VRAM Coordinator).
 
 How it works:
 1. User requests a song via `/sing <title/YouTube URL>` or voice chat (`queue_song`).
 2. Downloads audio via `yt-dlp` into the `data/songs/` cache.
-3. Acquires an exclusive VRAM lease via `vram_guard.lease_heavy_gpu("singing")` (offloading Ollama from RX 9070 VRAM):
+3. Acquires an exclusive VRAM lease via `vram_guard.lease_heavy_gpu("singing")` (offloading Ollama from local GPU VRAM):
    - If `RVC_ENABLED=true` and `audio-separator` is available, separates vocals (DirectML GPU) -> converts voice via RVC -> remixes with instrumental at -16 LUFS!
    - If RVC is not enabled, plays the song directly in the Discord voice channel!
 """

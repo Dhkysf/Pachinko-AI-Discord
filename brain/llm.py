@@ -2,7 +2,7 @@
 
 Supports:
 1. `ninerouter`    : Local 9router OpenAI-compatible gateway (`/v1/chat/completions`, default).
-2. `ollama`        : Fully local on AMD RX 9070 16GB (`/api/chat`, `think: False`, also automatic fallback).
+2. `ollama`        : Fully local on your GPU (`/api/chat`, `think: False`, also automatic fallback).
 3. `openai_compat` : Local LM Studio / llama.cpp / vLLM (`/v1/chat/completions`).
 """
 from __future__ import annotations

@@ -1,17 +1,242 @@
-"""Local readiness checker (Doctor & Pre-Download Offline Piper Voice + Check Ollama RX 9070)."""
+"""Local readiness checker (Hardware Doctor, Offline Piper TTS & Ollama Model Setup)."""
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import os
 import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
 
 import httpx
 
-from config import config
+from config import ROOT_DIR, config
+from core.hardware import GpuInfo, detect_gpu
 from speech.tts import TTSEngine
 
 
+@dataclass(frozen=True)
+class HardwareInfo:
+    gpu: GpuInfo
+    ram_gb: float | None
+    cpu_cores: int
+    disk_free_gb: float | None
+
+
+@dataclass(frozen=True)
+class ModelProfile:
+    tier: str
+    label: str
+    llm_provider: str
+    llm_fallback: str | None
+    ollama_model: str
+    base_model: str
+    modelfile: str | None
+    suggest_groq_stt: bool
+    env_lines: tuple[str, ...]
+
+
+class _MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", ctypes.c_ulong),
+        ("dwMemoryLoad", ctypes.c_ulong),
+        ("ullTotalPhys", ctypes.c_ulonglong),
+        ("ullAvailPhys", ctypes.c_ulonglong),
+        ("ullTotalPageFile", ctypes.c_ulonglong),
+        ("ullAvailPageFile", ctypes.c_ulonglong),
+        ("ullTotalVirtual", ctypes.c_ulonglong),
+        ("ullAvailVirtual", ctypes.c_ulonglong),
+        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+    ]
+
+
+def get_total_ram_gb() -> float | None:
+    """Return total physical RAM in GiB on Windows, or None if unavailable."""
+    if sys.platform != "win32":
+        return None
+    try:
+        stat = _MEMORYSTATUSEX()
+        stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+            return None
+        return round(stat.ullTotalPhys / (1024**3), 1)
+    except Exception:
+        return None
+
+
+def get_free_disk_gb(path: Path = ROOT_DIR) -> float | None:
+    """Return free disk space in GiB on the drive containing `path`."""
+    try:
+        return round(shutil.disk_usage(path).free / (1024**3), 1)
+    except OSError:
+        return None
+
+
+def probe_hardware(root_dir: Path = ROOT_DIR) -> HardwareInfo:
+    """Collect GPU, RAM, CPU core count, and free disk space."""
+    gpu = detect_gpu(config.ollama_base_url, log_path=config.ollama_log_path or None)
+    return HardwareInfo(
+        gpu=gpu,
+        ram_gb=get_total_ram_gb(),
+        cpu_cores=os.cpu_count() or 0,
+        disk_free_gb=get_free_disk_gb(root_dir),
+    )
+
+
+def recommend_profile(hw: HardwareInfo) -> ModelProfile:
+    """Pick one recommended LLM/STT profile based on VRAM, RAM, and CPU cores."""
+    has_gpu = hw.gpu.vram_total_gb is not None and hw.gpu.backend != "CPU" and hw.gpu.gpu_count > 0
+    low_ram = hw.ram_gb is not None and hw.ram_gb < 12.0
+    suggest_groq = 0 < hw.cpu_cores < 6
+
+    if low_ram or not has_gpu or (hw.gpu.vram_total_gb or 0.0) < 4.0:
+        env_lines = [
+            "LLM_PROVIDER=ninerouter",
+            "LLM_FALLBACK=ollama",
+            "OLLAMA_MODEL=qwen3:1.7b",
+        ]
+        if suggest_groq:
+            env_lines.append("STT_PROVIDER=groq")
+        return ModelProfile(
+            tier="low",
+            label="9router (cloud) main + small local Ollama fallback (qwen3:1.7b)",
+            llm_provider="ninerouter",
+            llm_fallback="ollama",
+            ollama_model="qwen3:1.7b",
+            base_model="qwen3:1.7b",
+            modelfile=None,
+            suggest_groq_stt=suggest_groq,
+            env_lines=tuple(env_lines),
+        )
+
+    if (hw.gpu.vram_total_gb or 0.0) >= 8.0:
+        env_lines = [
+            "LLM_PROVIDER=ollama",
+            "OLLAMA_MODEL=qwen3-8k",
+        ]
+        if suggest_groq:
+            env_lines.append("STT_PROVIDER=groq")
+        return ModelProfile(
+            tier="high",
+            label="Local Ollama (qwen3-8k: qwen3:8b, num_ctx 8192)",
+            llm_provider="ollama",
+            llm_fallback=None,
+            ollama_model="qwen3-8k",
+            base_model="qwen3:8b",
+            modelfile="ollama/Modelfile.qwen3-8k",
+            suggest_groq_stt=suggest_groq,
+            env_lines=tuple(env_lines),
+        )
+
+    env_lines = [
+        "LLM_PROVIDER=ollama",
+        "OLLAMA_MODEL=qwen3-4b-8k",
+    ]
+    if suggest_groq:
+        env_lines.append("STT_PROVIDER=groq")
+    return ModelProfile(
+        tier="mid",
+        label="Local Ollama (qwen3-4b-8k: qwen3:4b, num_ctx 8192)",
+        llm_provider="ollama",
+        llm_fallback=None,
+        ollama_model="qwen3-4b-8k",
+        base_model="qwen3:4b",
+        modelfile="ollama/Modelfile.qwen3-4b-8k",
+        suggest_groq_stt=suggest_groq,
+        env_lines=tuple(env_lines),
+    )
+
+
+def build_ollama_commands(profile: ModelProfile) -> list[list[str]]:
+    """Build exact `ollama` CLI argument lists for `profile`."""
+    cmds: list[list[str]] = [["ollama", "pull", profile.base_model]]
+    if profile.modelfile:
+        cmds.append(["ollama", "create", profile.ollama_model, "-f", str(Path(profile.modelfile))])
+    return cmds
+
+
+def format_doctor_report(hw: HardwareInfo, profile: ModelProfile) -> str:
+    """Format the hardware summary, recommended profile, .env lines, and Ollama commands."""
+    gpu_desc = hw.gpu.name
+    if hw.gpu.backend and hw.gpu.backend != "unknown":
+        gpu_desc = f"{gpu_desc} ({hw.gpu.backend})"
+    vram_str = f"{hw.gpu.vram_total_gb:g} GB" if hw.gpu.vram_total_gb is not None else "None / Unknown"
+    ram_str = f"{hw.ram_gb:g} GB" if hw.ram_gb is not None else "Unknown"
+    cores_str = str(hw.cpu_cores) if hw.cpu_cores > 0 else "Unknown"
+    disk_str = f"{hw.disk_free_gb:g} GB free" if hw.disk_free_gb is not None else "Unknown"
+
+    lines = [
+        "--- Hardware ---",
+        f"  GPU       : {gpu_desc}",
+        f"  VRAM      : {vram_str}",
+        f"  Total RAM : {ram_str}",
+        f"  CPU cores : {cores_str}",
+        f"  Disk      : {disk_str}",
+        "",
+        f"Recommended profile: {profile.label}",
+        "",
+        "Set these lines in .env:",
+        *[f"  {line}" for line in profile.env_lines],
+    ]
+    if profile.llm_provider == "ninerouter":
+        lines.append("  (Also set NINEROUTER_API_KEY and NINEROUTER_MODEL in .env.)")
+    if profile.suggest_groq_stt:
+        lines.append("  (CPU < 6 cores: also set GROQ_API_KEY in .env for cloud STT.)")
+
+    lines.append("")
+    lines.append("Ollama commands:")
+    for cmd in build_ollama_commands(profile):
+        lines.append(f"  {' '.join(cmd)}")
+    return "\n".join(lines)
+
+
+def maybe_install_model(
+    profile: ModelProfile,
+    *,
+    root_dir: Path = ROOT_DIR,
+    which: Callable[[str], str | None] = shutil.which,
+    input_fn: Callable[[str], str] = input,
+    run_fn: Callable[..., Any] = subprocess.run,
+    print_fn: Callable[..., Any] = print,
+) -> bool:
+    """Optionally pull/create the recommended Ollama model. Returns True if commands succeeded."""
+    if which("ollama") is None:
+        print_fn("[INFO] Ollama is not installed. Install with: winget install Ollama.Ollama")
+        return False
+
+    try:
+        answer = input_fn("Download and create the recommended model now? [y/N] ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+    if answer not in ("y", "yes"):
+        return False
+
+    if profile.modelfile:
+        mf_path = root_dir / profile.modelfile
+        if not mf_path.is_file():
+            print_fn(f"[!!] Modelfile not found: {mf_path}")
+            return False
+
+    for cmd in build_ollama_commands(profile):
+        print_fn(f"[RUN] {' '.join(cmd)}")
+        proc = run_fn(cmd, cwd=str(root_dir), check=False)
+        if getattr(proc, "returncode", 1) != 0:
+            print_fn(f"[!!] Command failed (exit {getattr(proc, 'returncode', 1)}): {' '.join(cmd)}")
+            return False
+    return True
+
+
 async def main() -> None:
-    print("=== Pachinko Local Doctor (Windows + AMD RX 9070 16GB) ===\n")
+    print("=== Pachinko Local Doctor ===\n")
+
+    hw = probe_hardware(ROOT_DIR)
+    profile = recommend_profile(hw)
+    print(format_doctor_report(hw, profile))
+    print()
 
     ffmpeg_ok = shutil.which("ffmpeg") is not None
     print(f"[{'OK' if ffmpeg_ok else '!!'}] FFmpeg on PATH: {'Found' if ffmpeg_ok else 'NOT INSTALLED (winget install Gyan.FFmpeg)'}")
@@ -33,17 +258,13 @@ async def main() -> None:
             if r.status_code == 200:
                 models = [m["name"] for m in r.json().get("models", [])]
                 print(f"[OK] Local Ollama active ({config.ollama_base_url}). Installed models: {models or 'None yet'}")
-                if config.ollama_model not in models and not any(m.startswith(config.ollama_model.split(':')[0]) for m in models):
-                    print(f"     -> Run: ollama pull {config.ollama_model}")
             else:
                 print(f"[!!] Ollama responded with status {r.status_code}")
     except Exception:
-        print(
-            f"[INFO] Ollama is not running at {config.ollama_base_url}.\n"
-            f"       Install Ollama for Windows (supports RX 9070 ROCm/Vulkan), then run:\n"
-            f"       ollama pull {config.ollama_model}"
-        )
+        print(f"[INFO] Ollama is not running at {config.ollama_base_url}.")
 
+    print()
+    maybe_install_model(profile, root_dir=ROOT_DIR)
     print("\nDone! Fill in DISCORD_TOKEN in .env, then double-click Pachinko.lnk (or Pachinko.pyw).")
 
 

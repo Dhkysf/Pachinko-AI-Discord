@@ -1,6 +1,6 @@
 # Pachinko — Autonomous Discord Voice & Chat Companion
 
-A pure-Python Discord voice & chat companion bot (inspired by the architecture of owenliu0924/Miyoria, no code copied)—tailored for easy editing in VS Code on **Windows 11 + AMD Radeon RX 9070 (16 GB VRAM)** and 100% safe for Discord accounts (using **Official Bot Token + DAVE E2EE**).
+A pure-Python Discord voice & chat companion bot (inspired by the architecture of owenliu0924/Miyoria, no code copied)—tailored for easy editing in VS Code on **Windows 11** and 100% safe for Discord accounts (using **Official Bot Token + DAVE E2EE**).
 
 ---
 
@@ -28,7 +28,7 @@ A pure-Python Discord voice & chat companion bot (inspired by the architecture o
 5. **Web Admin Panel (`web/`)**
    - **Admin Studio (`http://127.0.0.1:7878`)**: Live emotion monitor, WebSocket event stream, hot-reload Persona & Lorebook editor, Sandbox Playground chat, Member Bond explorer, Notebook, & AI engine controls.
 
-6. **AI Singing / Karaoke + RX 9070 VRAM Coordinator (`sing/`, `core/vram.py`)**
+6. **AI Singing / Karaoke + GPU VRAM Coordinator (`sing/`, `core/vram.py`)**
    - Request songs from YouTube (`/sing`), temporarily unloads Ollama VRAM (`keep_alive: 0`) when RVC AI Cover mode is active, and plays music in the Discord voice channel.
 
 7. **Play & Economy (`play/`)**
@@ -36,15 +36,14 @@ A pure-Python Discord voice & chat companion bot (inspired by the architecture o
 
 ---
 
-## 🚀 Running on Windows (AMD Radeon RX 9070 16GB)
+## 🚀 Running on Windows
 
 ### 1. Set Up Ollama for the Local LLM Brain
 In Windows PowerShell:
 ```powershell
 winget install Ollama.Ollama
-ollama pull qwen3:8b
 ```
-*(With 16 GB VRAM on the RX 9070, `qwen3:8b` uses only ~5.5 GB VRAM, leaving >10 GB free. You can also use `gemma3:12b`.)*
+Then run `setup_models.py` (or `setup.bat`) to see the recommended model profile for your GPU/RAM and pull/create the matching model from `ollama/`.
 
 ### 2. Enable Intent in Discord Developer Portal
 Open https://discord.com/developers/applications → select your bot application → **Bot** menu → enable **Message Content Intent** → Save Changes. *(If disabled, the bot still runs safely in Voice + Slash Command mode.)*
@@ -90,7 +89,27 @@ Open https://discord.com/developers/applications → select your bot application
 - **Restoring a backup:** Stop the bot, copy the chosen `data/backups/pachinko-*.db` file over `data/pachinko.db`, delete any stale `data/pachinko.db-wal` and `data/pachinko.db-shm` files, then start the bot again.
 - **Quick actions:** Start / Stop / Restart bot, Open web panel, Run checks, Update `yt-dlp`, Repair install (`setup.bat`), Edit settings (`.env` in Notepad), and open logs/backups/project folders.
 - **Emergency fallbacks:** If the control app will not open, run `.venv\Scripts\python.exe main.py` from the project folder to see errors in a console. `check.bat` remains in the root folder for syntax and test checks.
-- **Out of scope:** Single-file `.exe` packaging (PyInstaller), editing `.env` or API keys directly from the app, starting 9router itself from the app, and automatic bot code self-updates.
+### Out of scope for the Control App
+Single-file `.exe` packaging (PyInstaller), editing `.env` or API keys directly from the app, starting 9router itself from the app, and automatic bot code self-updates.
+
+---
+
+## 💻 Running on another PC
+
+1. **Install prerequisites** in Windows PowerShell:
+   ```powershell
+   winget install Python.Python.3.12
+   winget install Git.Git
+   winget install Gyan.FFmpeg
+   winget install Ollama.Ollama
+   ```
+2. **Clone the repository** with `git clone` into a fresh folder.
+   - **Never copy the owner's folder:** `.venv/` contains absolute paths from the original PC, and `.env` / `data/` contain private tokens and members' memories.
+3. **Run `setup.bat`** and follow the hardware doctor's recommended profile (copy the printed `.env` lines into `.env`, and accept the prompt or run the printed `ollama` commands).
+4. **Discord bot token:** Each PC needs its **own** Discord bot application and token. Running two copies with the same token makes the bot answer twice.
+5. **Ollama GPU support:** NVIDIA and supported AMD GPUs are used automatically; other GPUs may fall back to CPU. See [Ollama's official GPU documentation](https://github.com/ollama/ollama/blob/main/docs/gpu.mdx).
+6. **Cloud privacy note:** `ninerouter`, `edge` TTS, and `groq` STT send data to the cloud. Local `ollama`, local Whisper, and `piper` keep everything on this PC.
+7. **Out of scope:** Linux/macOS installers, CUDA `faster-whisper` (Whisper stays on CPU), and a portable `.exe`.
 
 ---
 

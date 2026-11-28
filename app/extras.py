@@ -158,6 +158,29 @@ def model_is_installed(model: str, installed: list[str]) -> bool:
     return False
 
 
+def _ollama_install_hint(root_dir: Path, model: str) -> str:
+    """Return an `ollama create ... -f ...` hint when a Modelfile exists, else `ollama pull`."""
+    clean = model.strip()
+    base = clean.split(":", 1)[0]
+    if base and "/" not in base and "\\" not in base and ".." not in base:
+        mf = root_dir / "ollama" / f"Modelfile.{base}"
+        if mf.is_file():
+            rel = f"ollama\\Modelfile.{base}"
+            from_model = ""
+            try:
+                for line in mf.read_text(encoding="utf-8", errors="replace").splitlines():
+                    parts = line.strip().split(None, 1)
+                    if len(parts) == 2 and parts[0].upper() == "FROM":
+                        from_model = parts[1].strip()
+                        break
+            except OSError:
+                pass
+            if from_model:
+                return f"Run `ollama pull {from_model}` then `ollama create {base} -f {rel}`, or pick an installed model."
+            return f"Run `ollama create {base} -f {rel}` or pick an installed model."
+    return f"Run `ollama pull {clean}` or pick an installed model."
+
+
 def start_ollama(
     *,
     which: Callable[[str], str | None] = shutil.which,
@@ -322,7 +345,7 @@ def run_preflight(
                     name="Ollama",
                     ok=False,
                     detail=f"Model '{effective_model}' is not installed",
-                    hint=f"Run `ollama pull {effective_model}` or pick an installed model.",
+                    hint=_ollama_install_hint(root_dir, effective_model),
                 )
             )
         else:
@@ -397,13 +420,42 @@ def run_preflight(
             )
         )
 
-    if source in ("ninerouter", "openai_compat") and env.get("llm_fallback", "ollama") == "ollama":
+    fallback_probe: tuple[bool, list[str], str] | None = None
+    has_ollama_fallback = source in ("ninerouter", "openai_compat") and env.get("llm_fallback", "ollama") == "ollama"
+    fb_model = str(env.get("ollama_model", "") or "").strip()
+
+    if source == "ninerouter" and env["has_ninerouter_api_key"]:
+        # Probe 9router above; if unreachable, check whether Ollama fallback can cover it.
+        pass
+
+    if source == "ninerouter" and results and results[-1].name == "9router" and not results[-1].ok and has_ollama_fallback:
+        last_nr = results[-1]
+        if "api key" not in last_nr.detail.lower() and last_nr.detail.startswith("9router not running"):
+            fallback_probe = (
+                fetch_fallback(env["ollama_base_url"])
+                if fetch_fallback is not None
+                else fetch_ollama_models(env["ollama_base_url"], timeout=1.5, opener=opener)
+            )
+            fb_ok, fb_models, _ = fallback_probe
+            if fb_ok and (not fb_model or model_is_installed(fb_model, fb_models)):
+                results[-1] = CheckResult(
+                    name="9router",
+                    ok=True,
+                    detail="9router not running; the bot will answer with Ollama (fallback)",
+                    hint="Start 9router if you want cloud models.",
+                    code="ninerouter_fallback",
+                )
+
+    if has_ollama_fallback:
         fb_ok, fb_models, _ = (
-            fetch_fallback(env["ollama_base_url"])
-            if fetch_fallback is not None
-            else fetch_ollama_models(env["ollama_base_url"], timeout=1.5, opener=opener)
+            fallback_probe
+            if fallback_probe is not None
+            else (
+                fetch_fallback(env["ollama_base_url"])
+                if fetch_fallback is not None
+                else fetch_ollama_models(env["ollama_base_url"], timeout=1.5, opener=opener)
+            )
         )
-        fb_model = str(env.get("ollama_model", "") or "").strip()
         if not fb_ok:
             results.append(
                 CheckResult(
@@ -420,6 +472,7 @@ def run_preflight(
                     name="Ollama",
                     ok=True,
                     detail=f"fallback: ok (model '{fb_model}' not installed)",
+                    hint=_ollama_install_hint(root_dir, fb_model),
                     code="ollama_fallback_missing_model",
                 )
             )

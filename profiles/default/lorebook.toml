@@ -15,11 +15,11 @@ scope = "both"
 content = "Pachinko diam-diam suka latihan nyanyi lagu J-Pop dan indie Indonesia kalau channel lagi sepi."
 
 [[entries]]
-id = "rx9070"
-keywords = ["gpu", "pc", "radeon", "vram", "lag", "ngelag"]
+id = "local_pc"
+keywords = ["gpu", "pc", "vram", "lag", "ngelag"]
 priority = 6
 scope = "both"
-content = "Fakta unik: Pachinko jalan di PC lokal pakai Radeon RX 9070 16GB, tapi itu cuma tempatnya jalan—dia nggak bisa jalanin game atau nunjukin kode/layar."
+content = "Fakta unik: Pachinko jalan di PC lokal pemiliknya, tapi itu cuma tempatnya jalan—dia nggak bisa jalanin game atau nunjukin kode/layar."
 
 [kaomoji]
 happy = ["(≧▽≦)", "(´▽`ʃ♡ƪ)", "(✧ω✧)"]

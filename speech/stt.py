@@ -127,7 +127,7 @@ class STTEngine:
             cache_dir = MODELS_DIR / "whisper"
             cache_dir.mkdir(parents=True, exist_ok=True)
             device = config.whisper_device
-            # On Windows + AMD Radeon without CUDA, faster-whisper automatically uses fast multi-thread CTranslate2 CPU
+            # faster-whisper uses multi-thread CTranslate2 CPU by default (no CUDA required)
             if device == "auto":
                 device = "cpu"
             log.info("Loading Faster-Whisper model '%s' (device=%s, compute=%s)...", config.whisper_model, device, config.whisper_compute_type)

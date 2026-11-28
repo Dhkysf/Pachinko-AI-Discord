@@ -1,5 +1,5 @@
 @echo off
-title Pachinko Setup (Windows + AMD RX 9070 16GB)
+title Pachinko Setup (Windows)
 cd /d "%~dp0"
 
 echo ==============================================================
@@ -14,9 +14,8 @@ where ffmpeg >nul 2>nul || (echo [!] FFmpeg is not installed. Run: winget instal
 where ollama >nul 2>nul
 if errorlevel 1 (
     echo [INFO] Ollama was not detected on PATH.
-    echo        For 100%% local LLM on AMD RX 9070 16GB, install with:
+    echo        For a local LLM on your GPU, install with:
     echo        winget install Ollama.Ollama
-    echo        then run: ollama pull qwen3:8b
     echo.
 )
 

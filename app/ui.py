@@ -614,7 +614,7 @@ class PachinkoControlApp:
             for item in items:
                 row = ttk.Frame(body)
                 row.pack(fill="x", pady=(0, 6))
-                is_info = item.code == "ollama_fallback_down"
+                is_info = item.code in ("ollama_fallback_down", "ninerouter_fallback")
                 badge_text = "INFO" if is_info else ("OK" if item.ok else "PROBLEM")
                 badge_color = "#6b7280" if is_info else ("#16a34a" if item.ok else "#dc2626")
                 badge = ttk.Label(

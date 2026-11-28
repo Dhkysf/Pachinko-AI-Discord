@@ -512,6 +512,63 @@ class TestAppExtras(unittest.TestCase):
         self.assertEqual(format_tooltip(st_fb), "Pachinko - Running - Ollama fallback: qwen3:8b (2m)")
         self.assertEqual(format_tooltip(BotStatus(state=STATE_STOPPED)), "Pachinko - Stopped")
 
+    def test_preflight_missing_modelfile_hint_and_offline_ninerouter_fallback(self) -> None:
+        # Missing qwen3-8k with Modelfile -> shows ollama pull + ollama create -f ollama\Modelfile.qwen3-8k
+        (self.tmp_dir / ".env").write_text(
+            "DISCORD_TOKEN=tok\nLLM_PROVIDER=ollama\nOLLAMA_MODEL=qwen3-8k\n",
+            encoding="utf-8",
+        )
+        (self.tmp_dir / "ollama").mkdir()
+        (self.tmp_dir / "ollama" / "Modelfile.qwen3-8k").write_text(
+            "FROM qwen3:8b\nPARAMETER num_ctx 8192\n",
+            encoding="utf-8",
+        )
+        res_mf, _ = run_preflight(
+            self.tmp_dir,
+            which=lambda _n: "ffmpeg",
+            fetch_models=lambda _u: (True, ["qwen3:1.7b"], ""),
+            port_free=lambda _h, _p: True,
+        )
+        by_name_mf = {r.name: r for r in res_mf}
+        self.assertFalse(by_name_mf["Ollama"].ok)
+        self.assertIn("ollama create qwen3-8k -f ollama\\Modelfile.qwen3-8k", by_name_mf["Ollama"].hint)
+        self.assertIn("ollama pull qwen3:8b", by_name_mf["Ollama"].hint)
+
+        # Offline 9router with Ollama fallback running & model installed -> ok=True with fallback message
+        (self.tmp_dir / ".env").write_text(
+            "DISCORD_TOKEN=tok\nLLM_PROVIDER=ninerouter\nNINEROUTER_API_KEY=nr-key\nNINEROUTER_MODEL=gpt-4o-mini\nOLLAMA_MODEL=qwen3-8k\n",
+            encoding="utf-8",
+        )
+        res_nr_fb, _ = run_preflight(
+            self.tmp_dir,
+            which=lambda _n: "ffmpeg",
+            fetch_models=lambda _u: (False, [], "9router not running at http://127.0.0.1:20128/v1"),
+            fetch_fallback=lambda _u: (True, ["qwen3-8k:latest"], ""),
+            port_free=lambda _h, _p: True,
+        )
+        by_name_fb = {r.name: r for r in res_nr_fb}
+        self.assertTrue(by_name_fb["9router"].ok)
+        self.assertEqual(by_name_fb["9router"].code, "ninerouter_fallback")
+        self.assertEqual(
+            by_name_fb["9router"].detail,
+            "9router not running; the bot will answer with Ollama (fallback)",
+        )
+
+        # Offline 9router with LLM_FALLBACK=none -> still ok=False
+        (self.tmp_dir / ".env").write_text(
+            "DISCORD_TOKEN=tok\nLLM_PROVIDER=ninerouter\nNINEROUTER_API_KEY=nr-key\nNINEROUTER_MODEL=gpt-4o-mini\nLLM_FALLBACK=none\n",
+            encoding="utf-8",
+        )
+        res_nr_nofb, _ = run_preflight(
+            self.tmp_dir,
+            which=lambda _n: "ffmpeg",
+            fetch_models=lambda _u: (False, [], "9router not running at http://127.0.0.1:20128/v1"),
+            port_free=lambda _h, _p: True,
+        )
+        by_name_nofb = {r.name: r for r in res_nr_nofb}
+        self.assertFalse(by_name_nofb["9router"].ok)
+        self.assertEqual(by_name_nofb["9router"].code, "ninerouter_issue")
+
 
 if __name__ == "__main__":
     unittest.main()
