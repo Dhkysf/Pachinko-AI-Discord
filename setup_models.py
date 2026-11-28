@@ -5,6 +5,7 @@ import asyncio
 import ctypes
 import os
 import shutil
+import struct
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ class HardwareInfo:
     ram_gb: float | None
     cpu_cores: int
     disk_free_gb: float | None
+    cpu_threads: int | None = None
 
 
 @dataclass(frozen=True)
@@ -75,14 +77,49 @@ def get_free_disk_gb(path: Path = ROOT_DIR) -> float | None:
         return None
 
 
+_RELATION_PROCESSOR_CORE = 0
+
+
+def get_physical_cpu_cores(threads: int | None = None) -> int:
+    """Return physical CPU core count on Windows, falling back to logical // 2."""
+    logical = (os.cpu_count() or 0) if threads is None else threads
+    if sys.platform == "win32":
+        try:
+            fn = ctypes.windll.kernel32.GetLogicalProcessorInformationEx
+            fn.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+            fn.restype = ctypes.c_int
+            length = ctypes.c_ulong(0)
+            fn(_RELATION_PROCESSOR_CORE, None, ctypes.byref(length))
+            if length.value >= 8:
+                buf = ctypes.create_string_buffer(length.value)
+                if fn(_RELATION_PROCESSOR_CORE, buf, ctypes.byref(length)):
+                    raw = buf.raw[: length.value]
+                    offset = 0
+                    cores = 0
+                    while offset + 8 <= len(raw):
+                        rel, size = struct.unpack_from("<II", raw, offset)
+                        if size < 8:
+                            break
+                        if rel == _RELATION_PROCESSOR_CORE:
+                            cores += 1
+                        offset += size
+                    if cores > 0:
+                        return cores
+        except Exception:
+            pass
+    return max(1, logical // 2) if logical > 0 else 0
+
+
 def probe_hardware(root_dir: Path = ROOT_DIR) -> HardwareInfo:
     """Collect GPU, RAM, CPU core count, and free disk space."""
     gpu = detect_gpu(config.ollama_base_url, log_path=config.ollama_log_path or None)
+    threads = os.cpu_count() or 0
     return HardwareInfo(
         gpu=gpu,
         ram_gb=get_total_ram_gb(),
-        cpu_cores=os.cpu_count() or 0,
+        cpu_cores=get_physical_cpu_cores(threads),
         disk_free_gb=get_free_disk_gb(root_dir),
+        cpu_threads=threads,
     )
 
 
@@ -92,7 +129,7 @@ def recommend_profile(hw: HardwareInfo) -> ModelProfile:
     low_ram = hw.ram_gb is not None and hw.ram_gb < 12.0
     suggest_groq = 0 < hw.cpu_cores < 6
 
-    if low_ram or not has_gpu or (hw.gpu.vram_total_gb or 0.0) < 4.0:
+    if low_ram or not has_gpu or (hw.gpu.vram_total_gb or 0.0) < 3.5:
         env_lines = [
             "LLM_PROVIDER=ninerouter",
             "LLM_FALLBACK=ollama",
@@ -112,7 +149,7 @@ def recommend_profile(hw: HardwareInfo) -> ModelProfile:
             env_lines=tuple(env_lines),
         )
 
-    if (hw.gpu.vram_total_gb or 0.0) >= 8.0:
+    if (hw.gpu.vram_total_gb or 0.0) >= 7.5:
         env_lines = [
             "LLM_PROVIDER=ollama",
             "OLLAMA_MODEL=qwen3-8k",
@@ -165,7 +202,12 @@ def format_doctor_report(hw: HardwareInfo, profile: ModelProfile) -> str:
         gpu_desc = f"{gpu_desc} ({hw.gpu.backend})"
     vram_str = f"{hw.gpu.vram_total_gb:g} GB" if hw.gpu.vram_total_gb is not None else "None / Unknown"
     ram_str = f"{hw.ram_gb:g} GB" if hw.ram_gb is not None else "Unknown"
-    cores_str = str(hw.cpu_cores) if hw.cpu_cores > 0 else "Unknown"
+    if hw.cpu_cores > 0 and hw.cpu_threads:
+        cores_str = f"{hw.cpu_cores}/{hw.cpu_threads} cores/threads"
+    elif hw.cpu_cores > 0:
+        cores_str = f"{hw.cpu_cores} cores"
+    else:
+        cores_str = "Unknown"
     disk_str = f"{hw.disk_free_gb:g} GB free" if hw.disk_free_gb is not None else "Unknown"
 
     lines = [
@@ -173,7 +215,7 @@ def format_doctor_report(hw: HardwareInfo, profile: ModelProfile) -> str:
         f"  GPU       : {gpu_desc}",
         f"  VRAM      : {vram_str}",
         f"  Total RAM : {ram_str}",
-        f"  CPU cores : {cores_str}",
+        f"  CPU       : {cores_str}",
         f"  Disk      : {disk_str}",
         "",
         f"Recommended profile: {profile.label}",
@@ -183,6 +225,7 @@ def format_doctor_report(hw: HardwareInfo, profile: ModelProfile) -> str:
     ]
     if profile.llm_provider == "ninerouter":
         lines.append("  (Also set NINEROUTER_API_KEY and NINEROUTER_MODEL in .env.)")
+        lines.append("  (Install and run 9router first: https://github.com/decolua/9router — otherwise the bot falls back to the small Ollama model.)")
     if profile.suggest_groq_stt:
         lines.append("  (CPU < 6 cores: also set GROQ_API_KEY in .env for cloud STT.)")
 

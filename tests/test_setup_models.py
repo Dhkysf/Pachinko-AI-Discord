@@ -1,17 +1,22 @@
 """Offline unit tests for setup_models.py hardware doctor, profiles, and Modelfiles."""
 from __future__ import annotations
 
+import ctypes
 import re
+import struct
 import subprocess
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from core.hardware import GpuInfo
 from setup_models import (
     HardwareInfo,
     build_ollama_commands,
     format_doctor_report,
+    get_physical_cpu_cores,
     maybe_install_model,
+    probe_hardware,
     recommend_profile,
 )
 
@@ -96,6 +101,40 @@ class TestSetupModels(unittest.TestCase):
         )
         self.assertEqual(p_lowram.tier, "low")
         self.assertEqual(p_lowram.llm_provider, "ninerouter")
+
+        # 8 GB cards often report 7.9 GiB; 4 GB cards often report 3.6 GiB
+        p_79 = recommend_profile(
+            HardwareInfo(
+                gpu=GpuInfo("GPU 8G", 7.9, "CUDA", "ollama-log", gpu_count=1),
+                ram_gb=16.0,
+                cpu_cores=8,
+                disk_free_gb=50.0,
+            )
+        )
+        self.assertEqual(p_79.tier, "high")
+        self.assertEqual(p_79.ollama_model, "qwen3-8k")
+
+        p_36 = recommend_profile(
+            HardwareInfo(
+                gpu=GpuInfo("GPU 4G", 3.6, "CUDA", "ollama-log", gpu_count=1),
+                ram_gb=16.0,
+                cpu_cores=8,
+                disk_free_gb=50.0,
+            )
+        )
+        self.assertEqual(p_36.tier, "mid")
+        self.assertEqual(p_36.ollama_model, "qwen3-4b-8k")
+
+        p_34 = recommend_profile(
+            HardwareInfo(
+                gpu=GpuInfo("GPU 3G", 3.4, "CUDA", "ollama-log", gpu_count=1),
+                ram_gb=16.0,
+                cpu_cores=8,
+                disk_free_gb=50.0,
+            )
+        )
+        self.assertEqual(p_34.tier, "low")
+        self.assertEqual(p_34.ollama_model, "qwen3:1.7b")
 
     def test_printed_env_lines_match_env_example_and_config(self) -> None:
         env_example = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
@@ -193,6 +232,49 @@ class TestSetupModels(unittest.TestCase):
         )
         self.assertIn("Test GPU", report)
         self.assertIn("OLLAMA_MODEL=qwen3-8k", report)
+
+    def test_physical_cpu_cores_and_report_formatting(self) -> None:
+        fake_records = (struct.pack("<II", 0, 48) + b"\x00" * 40) * 6
+
+        def fake_get_proc_info(_rel, buf, length_ptr):
+            length_obj = ctypes.cast(length_ptr, ctypes.POINTER(ctypes.c_ulong)).contents
+            if buf is None:
+                length_obj.value = len(fake_records)
+                return 0
+            ctypes.memmove(buf, fake_records, len(fake_records))
+            length_obj.value = len(fake_records)
+            return 1
+
+        with mock.patch("setup_models.sys.platform", "win32"):
+            fake_fn = mock.MagicMock(side_effect=fake_get_proc_info)
+            with mock.patch.object(ctypes.windll.kernel32, "GetLogicalProcessorInformationEx", fake_fn):
+                self.assertEqual(get_physical_cpu_cores(12), 6)
+
+        # Fallback to logical // 2 when not on win32
+        with mock.patch("setup_models.sys.platform", "linux"):
+            self.assertEqual(get_physical_cpu_cores(12), 6)
+            self.assertEqual(get_physical_cpu_cores(8), 4)
+            self.assertEqual(get_physical_cpu_cores(1), 1)
+            self.assertEqual(get_physical_cpu_cores(0), 0)
+
+        # probe_hardware + format_doctor_report with fake core/thread count & 9router note
+        with (
+            mock.patch("setup_models.detect_gpu", return_value=GpuInfo("CPU", None, "CPU", "none", 0)),
+            mock.patch("setup_models.get_total_ram_gb", return_value=16.0),
+            mock.patch("setup_models.get_free_disk_gb", return_value=50.0),
+            mock.patch("setup_models.os.cpu_count", return_value=8),
+            mock.patch("setup_models.get_physical_cpu_cores", return_value=4),
+        ):
+            hw = probe_hardware(REPO_ROOT)
+
+        self.assertEqual(hw.cpu_cores, 4)
+        self.assertEqual(hw.cpu_threads, 8)
+        prof = recommend_profile(hw)
+        self.assertTrue(prof.suggest_groq_stt)
+        report = format_doctor_report(hw, prof)
+        self.assertIn("4/8 cores/threads", report)
+        self.assertIn("https://github.com/decolua/9router", report)
+        self.assertIn("falls back", report)
 
 
 if __name__ == "__main__":

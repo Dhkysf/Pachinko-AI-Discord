@@ -106,6 +106,7 @@ Single-file `.exe` packaging (PyInstaller), editing `.env` or API keys directly 
 2. **Clone the repository** with `git clone` into a fresh folder.
    - **Never copy the owner's folder:** `.venv/` contains absolute paths from the original PC, and `.env` / `data/` contain private tokens and members' memories.
 3. **Run `setup.bat`** and follow the hardware doctor's recommended profile (copy the printed `.env` lines into `.env`, and accept the prompt or run the printed `ollama` commands).
+   - If the doctor recommends `LLM_PROVIDER=ninerouter` (low-VRAM/RAM PCs), install and run [9router](https://github.com/decolua/9router) first — otherwise the bot falls back to the small local Ollama model.
 4. **Discord bot token:** Each PC needs its **own** Discord bot application and token. Running two copies with the same token makes the bot answer twice.
 5. **Ollama GPU support:** NVIDIA and supported AMD GPUs are used automatically; other GPUs may fall back to CPU. See [Ollama's official GPU documentation](https://github.com/ollama/ollama/blob/main/docs/gpu.mdx).
 6. **Cloud privacy note:** `ninerouter`, `edge` TTS, and `groq` STT send data to the cloud. Local `ollama`, local Whisper, and `piper` keep everything on this PC.
