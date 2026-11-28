@@ -53,6 +53,7 @@ class GpuInfo:
     vram_total_gb: float | None
     backend: str  # "ROCm" | "CUDA" | "Vulkan" | "CPU" | "unknown"
     source: str   # "ollama-log" | "windows" | "remote" | "none"
+    gpu_count: int = 1
 
 
 @dataclass(frozen=True)
@@ -95,7 +96,7 @@ def _parse_size_gb(raw: str) -> float | None:
     return round(val / div, 1)
 
 
-def _parse_inference_compute_line(line: str) -> GpuInfo | None:
+def _parse_kv(line: str) -> dict[str, str]:
     kv: dict[str, str] = {}
     for m in _KV_RE.finditer(line):
         k = m.group(1)
@@ -103,7 +104,11 @@ def _parse_inference_compute_line(line: str) -> GpuInfo | None:
         if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
             v = v[1:-1].replace('\\"', '"')
         kv[k] = v
+    return kv
 
+
+def _parse_inference_compute_entry(line: str) -> tuple[GpuInfo, str, str] | None:
+    kv = _parse_kv(line)
     if not kv:
         return None
 
@@ -118,7 +123,14 @@ def _parse_inference_compute_line(line: str) -> GpuInfo | None:
     else:
         vram_gb = _parse_size_gb(kv.get("total", "")) or _parse_size_gb(kv.get("available", ""))
 
-    return GpuInfo(name=gpu_name, vram_total_gb=vram_gb, backend=backend, source="ollama-log")
+    gpu_type = kv.get("type", "").strip().lower()
+    line_time = kv.get("time", "").strip()
+    return GpuInfo(name=gpu_name, vram_total_gb=vram_gb, backend=backend, source="ollama-log"), gpu_type, line_time
+
+
+def _parse_inference_compute_line(line: str) -> GpuInfo | None:
+    entry = _parse_inference_compute_entry(line)
+    return entry[0] if entry is not None else None
 
 
 def _candidate_ollama_logs(log_path: str | Path | None = None) -> list[Path]:
@@ -147,11 +159,49 @@ def _detect_gpu_from_ollama_log(log_path: str | Path | None = None) -> GpuInfo |
                     f.seek(size - _LOG_TAIL_BYTES)
                     f.readline()  # drop partial first line
                 text = f.read().decode("utf-8", errors="replace")
+            block: list[tuple[GpuInfo, str]] = []
+            block_time: str | None = None
             for line in reversed(text.splitlines()):
-                if 'msg="inference compute"' in line.lower():
-                    parsed = _parse_inference_compute_line(line)
-                    if parsed is not None:
-                        return parsed
+                if 'msg="inference compute"' not in line.lower():
+                    if block:
+                        break
+                    continue
+                entry = _parse_inference_compute_entry(line)
+                if entry is None:
+                    if block:
+                        break
+                    continue
+                info, gpu_type, line_time = entry
+                if block_time is None:
+                    block_time = line_time
+                elif line_time != block_time:
+                    break
+                block.append((info, gpu_type))
+
+            if block:
+                non_cpu = [(info, t) for info, t in block if info.backend != "CPU"]
+                if non_cpu:
+                    def _rank(item: tuple[GpuInfo, str]) -> tuple[int, float]:
+                        info, t = item
+                        type_rank = 2 if t == "discrete" else (0 if t in ("igpu", "integrated") else 1)
+                        return (type_rank, info.vram_total_gb if info.vram_total_gb is not None else -1.0)
+
+                    best_info, _ = max(non_cpu, key=_rank)
+                    return GpuInfo(
+                        name=best_info.name,
+                        vram_total_gb=best_info.vram_total_gb,
+                        backend=best_info.backend,
+                        source=best_info.source,
+                        gpu_count=len(non_cpu),
+                    )
+                cpu_info = block[0][0]
+                return GpuInfo(
+                    name=cpu_info.name,
+                    vram_total_gb=cpu_info.vram_total_gb,
+                    backend=cpu_info.backend,
+                    source=cpu_info.source,
+                    gpu_count=0,
+                )
         except Exception as exc:
             log.debug("Failed to read Ollama log %s: %s", path, exc)
     return None
@@ -251,6 +301,7 @@ def query_ollama_ps(
     *,
     timeout: float = 2.0,
     opener: Callable[..., Any] = urllib.request.urlopen,
+    preferred_model: str | None = None,
 ) -> OllamaPsInfo:
     """Query Ollama GET /api/ps for the currently loaded model and GPU %."""
     eff_url = (base_url if base_url is not None else os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")).strip()
@@ -260,10 +311,24 @@ def query_ollama_ps(
             if getattr(resp, "status", 200) != 200:
                 return OllamaPsInfo(running=False)
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
-        models = data.get("models") or []
-        if not models or not isinstance(models[0], dict):
+        models = [m for m in (data.get("models") or []) if isinstance(m, dict)]
+        if not models:
             return OllamaPsInfo(running=True)
+        if preferred_model is None:
+            from config import config
+
+            target = (config.ollama_model or "").strip()
+        else:
+            target = preferred_model.strip()
         m = models[0]
+        if target:
+            exact = next((x for x in models if str(x.get("name") or "").strip() == target), None)
+            if exact is not None:
+                m = exact
+            elif ":" not in target:
+                latest = next((x for x in models if str(x.get("name") or "").strip() == f"{target}:latest"), None)
+                if latest is not None:
+                    m = latest
         name = str(m.get("name") or "").strip() or None
         size = int(m["size"]) if m.get("size") is not None else None
         size_vram = int(m["size_vram"]) if m.get("size_vram") is not None else None
@@ -289,6 +354,7 @@ def get_gpu_snapshot(
         "vram_total_gb": info.vram_total_gb,
         "backend": info.backend,
         "source": info.source,
+        "gpu_count": info.gpu_count,
         "ollama_running": ps.running,
         "ollama_model_loaded": ps.model,
         "ollama_size": ps.size,

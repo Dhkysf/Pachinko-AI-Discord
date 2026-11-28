@@ -159,6 +159,93 @@ class TestHardwareDetection(unittest.TestCase):
         self.assertEqual(info_multi.name, "AMD Radeon RX 9070")
         self.assertEqual(info_multi.backend, "ROCm")
 
+    def test_multi_gpu_ollama_log_selection_and_start_blocks(self) -> None:
+        from core.hardware import detect_gpu, get_gpu_snapshot
+
+        # discrete then iGPU in same start block -> discrete wins
+        log_disc_first = self.tmp_dir / "disc_first.log"
+        log_disc_first.write_text(
+            'time=2026-11-29T01:00:00Z level=INFO msg="inference compute" library=rocm type=discrete description="AMD Radeon RX 9070" total="15.9 GiB"\n'
+            'time=2026-11-29T01:00:00Z level=INFO msg="inference compute" library=vulkan type=iGPU description="AMD Radeon(TM) Graphics" total="2.0 GiB"\n',
+            encoding="utf-8",
+        )
+        info = detect_gpu("http://127.0.0.1:11434", log_path=log_disc_first, force=True)
+        self.assertEqual(info.name, "AMD Radeon RX 9070")
+        self.assertEqual(info.backend, "ROCm")
+        self.assertEqual(info.gpu_count, 2)
+
+        # iGPU then discrete in same start block -> discrete wins even if iGPU has more VRAM
+        log_igpu_first = self.tmp_dir / "igpu_first.log"
+        log_igpu_first.write_text(
+            'time=2026-11-29T01:00:00Z level=INFO msg="inference compute" library=vulkan type=integrated description="AMD Radeon(TM) Graphics" total="16.0 GiB"\n'
+            'time=2026-11-29T01:00:00Z level=INFO msg="inference compute" library=cuda type=discrete description="NVIDIA GeForce RTX 4060" total="8.0 GiB"\n',
+            encoding="utf-8",
+        )
+        info2 = detect_gpu("http://127.0.0.1:11434", log_path=log_igpu_first, force=True)
+        self.assertEqual(info2.name, "NVIDIA GeForce RTX 4060")
+        self.assertEqual(info2.backend, "CUDA")
+        self.assertEqual(info2.gpu_count, 2)
+
+        # two discrete GPUs -> larger VRAM wins
+        log_two_disc = self.tmp_dir / "two_disc.log"
+        log_two_disc.write_text(
+            'time=2026-11-29T01:00:00Z level=INFO msg="inference compute" library=cuda type=discrete description="RTX 4060" total="8.0 GiB"\n'
+            'time=2026-11-29T01:00:00Z level=INFO msg="inference compute" library=cuda type=discrete description="RTX 4090" total="24.0 GiB"\n',
+            encoding="utf-8",
+        )
+        info3 = detect_gpu("http://127.0.0.1:11434", log_path=log_two_disc, force=True)
+        self.assertEqual(info3.name, "RTX 4090")
+        self.assertEqual(info3.vram_total_gb, 24.0)
+        self.assertEqual(info3.gpu_count, 2)
+
+        # older start block with bigger GPU followed by newer start block (gap of other lines) -> newer wins
+        log_gap = self.tmp_dir / "gap.log"
+        log_gap.write_text(
+            'time=2026-11-29T01:00:00Z level=INFO msg="inference compute" library=cuda type=discrete description="RTX 4090" total="24.0 GiB"\n'
+            'time=2026-11-29T02:00:00Z level=INFO msg="starting server"\n'
+            'time=2026-11-29T02:00:01Z level=INFO msg="inference compute" library=rocm type=discrete description="RX 9070" total="15.9 GiB"\n',
+            encoding="utf-8",
+        )
+        info4 = detect_gpu("http://127.0.0.1:11434", log_path=log_gap, force=True)
+        self.assertEqual(info4.name, "RX 9070")
+        self.assertEqual(info4.gpu_count, 1)
+
+        # older start block with bigger GPU followed by newer start block (different time= on adjacent lines) -> newer wins
+        log_time = self.tmp_dir / "time_split.log"
+        log_time.write_text(
+            'time=2026-11-29T01:00:00Z level=INFO msg="inference compute" library=cuda type=discrete description="RTX 4090" total="24.0 GiB"\n'
+            'time=2026-11-29T02:00:00Z level=INFO msg="inference compute" library=rocm type=discrete description="RX 9070" total="15.9 GiB"\n',
+            encoding="utf-8",
+        )
+        info5 = detect_gpu("http://127.0.0.1:11434", log_path=log_time, force=True)
+        self.assertEqual(info5.name, "RX 9070")
+        self.assertEqual(info5.gpu_count, 1)
+
+        # cpu-only block -> CPU, gpu_count == 0
+        log_cpu_only = self.tmp_dir / "cpu_only.log"
+        log_cpu_only.write_text(
+            'time=2026-11-29T01:00:00Z level=INFO msg="inference compute" library=cpu name=cpu description="" total="32.0 GiB"\n',
+            encoding="utf-8",
+        )
+        info6 = detect_gpu("http://127.0.0.1:11434", log_path=log_cpu_only, force=True)
+        self.assertEqual(info6.backend, "CPU")
+        self.assertIsNone(info6.vram_total_gb)
+        self.assertEqual(info6.gpu_count, 0)
+
+        # cpu line alongside GPU line in same block -> GPU wins, gpu_count == 1
+        log_gpu_and_cpu = self.tmp_dir / "gpu_and_cpu.log"
+        log_gpu_and_cpu.write_text(
+            'time=2026-11-29T01:00:00Z level=INFO msg="inference compute" library=rocm type=discrete description="RX 9070" total="15.9 GiB"\n'
+            'time=2026-11-29T01:00:00Z level=INFO msg="inference compute" library=cpu name=cpu description="" total="32.0 GiB"\n',
+            encoding="utf-8",
+        )
+        info7 = detect_gpu("http://127.0.0.1:11434", log_path=log_gpu_and_cpu, force=True)
+        self.assertEqual(info7.name, "RX 9070")
+        self.assertEqual(info7.gpu_count, 1)
+
+        snap = get_gpu_snapshot("http://127.0.0.1:11434", log_path=log_disc_first, force=True)
+        self.assertEqual(snap["gpu_count"], 2)
+
     def test_missing_log_falls_back_to_windows_registry_largest_adapter(self) -> None:
         from core.hardware import detect_gpu
 
@@ -217,6 +304,31 @@ class TestHardwareDetection(unittest.TestCase):
         self.assertFalse(ps_down.running)
         self.assertIsNone(ps_down.model)
         self.assertIsNone(ps_down.gpu_pct)
+
+    def test_query_ollama_ps_prefers_configured_model(self) -> None:
+        from core.hardware import query_ollama_ps
+
+        payload = json.dumps(
+            {
+                "models": [
+                    {"name": "nomic-embed-text:latest", "size": 300_000_000, "size_vram": 300_000_000},
+                    {"name": "qwen3-8k:latest", "size": 6_000_000_000, "size_vram": 6_000_000_000},
+                ]
+            }
+        ).encode("utf-8")
+
+        with patch.object(config, "ollama_model", "qwen3-8k:latest"):
+            ps = query_ollama_ps("http://127.0.0.1:11434", opener=lambda *_a, **_kw: _FakeHTTPResponse(payload))
+        self.assertEqual(ps.model, "qwen3-8k:latest")
+        self.assertEqual(ps.gpu_pct, 100)
+
+        with patch.object(config, "ollama_model", "qwen3-8k"):
+            ps_tag = query_ollama_ps("http://127.0.0.1:11434", opener=lambda *_a, **_kw: _FakeHTTPResponse(payload))
+        self.assertEqual(ps_tag.model, "qwen3-8k:latest")
+
+        with patch.object(config, "ollama_model", "other-model"):
+            ps_fallback = query_ollama_ps("http://127.0.0.1:11434", opener=lambda *_a, **_kw: _FakeHTTPResponse(payload))
+        self.assertEqual(ps_fallback.model, "nomic-embed-text:latest")
 
     def test_gpu_vram_gb_config_auto_explicit_and_garbage(self) -> None:
         from core.hardware import GpuInfo
@@ -285,6 +397,8 @@ class TestHardwareDetection(unittest.TestCase):
         js = (root / "web" / "static" / "panel.js").read_text(encoding="utf-8")
         self.assertIn("renderGpu", js)
         self.assertIn("esc(", js)
+        self.assertIn("gpu_count", js)
+        self.assertIn("more GPU", js)
 
     def test_status_json_and_diagnostics_include_gpu_line(self) -> None:
         status_path = self.tmp_dir / "status.json"

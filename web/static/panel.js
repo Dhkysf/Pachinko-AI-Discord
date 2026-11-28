@@ -146,27 +146,33 @@ function renderGpu(gpu) {
   lbl.innerHTML = mainHtml;
 
   if (!sub) return;
+  const extra = gpu.source !== 'remote' && Number(gpu.gpu_count) > 1 ? Math.floor(Number(gpu.gpu_count)) - 1 : 0;
+  let subHtml = '';
   if (gpu.source === 'remote') {
-    sub.textContent = 'Remote Ollama';
+    subHtml = 'Remote Ollama';
   } else if (!gpu.ollama_running) {
-    sub.textContent = 'Ollama not running';
+    subHtml = 'Ollama not running';
   } else if (gpu.ollama_model_loaded) {
     const m = esc(gpu.ollama_model_loaded);
     const pct = gpu.ollama_gpu_pct;
     if (pct === 100) {
-      sub.innerHTML = `${m} &middot; 100% GPU`;
+      subHtml = `${m} &middot; 100% GPU`;
     } else if (pct === 0) {
-      sub.innerHTML = `${m} &middot; CPU only`;
+      subHtml = `${m} &middot; CPU only`;
     } else if (typeof pct === 'number') {
-      sub.innerHTML = `${m} &middot; partly on CPU (${esc(pct)}% GPU)`;
+      subHtml = `${m} &middot; partly on CPU (${esc(pct)}% GPU)`;
     } else {
-      sub.innerHTML = m;
+      subHtml = m;
     }
   } else if (gpu.backend === 'CPU') {
-    sub.textContent = 'CPU only';
+    subHtml = 'CPU only';
   } else {
-    sub.textContent = 'No model loaded';
+    subHtml = 'No model loaded';
   }
+  if (extra > 0) {
+    subHtml += ` &middot; +${extra} more GPU${extra === 1 ? '' : 's'}`;
+  }
+  sub.innerHTML = subHtml;
 }
 
 async function loadStatus() {
