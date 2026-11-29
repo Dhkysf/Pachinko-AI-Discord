@@ -1,0 +1,22 @@
+# Systemd unit template for headless Pachinko.
+# Copy to /etc/systemd/system/pachinko.service and adjust User / paths if installed elsewhere.
+# Optional: if Ollama runs on this same host, add ollama.service to After= (no Ollama install script included).
+
+[Unit]
+Description=Pachinko Discord Voice & Chat Companion
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pachinko
+WorkingDirectory=/opt/pachinko
+ExecStart=/opt/pachinko/.venv/bin/python main.py
+Restart=on-failure
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

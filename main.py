@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import signal
 import sys
 import time
 from pathlib import Path
+from typing import Callable
 
 import discord
 import uvicorn
@@ -41,6 +43,28 @@ from speech.tts import TTSEngine
 from web.server import create_web_app
 
 log = logging.getLogger("pachinko")
+
+
+def install_sigterm_handler(
+    loop: asyncio.AbstractEventLoop,
+    on_stop: Callable[[], None],
+) -> Callable[[], None]:
+    """Register a POSIX SIGTERM handler on the loop; return a cleanup callable."""
+    sig = getattr(signal, "SIGTERM", None)
+    if sig is None:
+        return lambda: None
+    try:
+        loop.add_signal_handler(sig, on_stop)
+    except (NotImplementedError, RuntimeError, ValueError):
+        return lambda: None
+
+    def _remove() -> None:
+        try:
+            loop.remove_signal_handler(sig)
+        except (NotImplementedError, RuntimeError, ValueError):
+            pass
+
+    return _remove
 
 
 async def shutdown_all(
@@ -136,6 +160,21 @@ async def run_all(run_dir: Path | None = None, started: int | None = None) -> No
     fg_task: asyncio.Task | None = None
     stop_task: asyncio.Task | None = None
     status_task: asyncio.Task | None = None
+    stop_requested = False
+
+    def _trigger_stop(reason: str = "Stop request") -> None:
+        nonlocal stop_requested
+        if stop_requested:
+            return
+        stop_requested = True
+        log.info("%s received; shutting down...", reason)
+        if fg_task is not None and not fg_task.done():
+            fg_task.cancel()
+
+    remove_sigterm = install_sigterm_handler(
+        asyncio.get_running_loop(),
+        lambda: _trigger_stop("SIGTERM"),
+    )
 
     try:
         write_status(
@@ -219,15 +258,6 @@ async def run_all(run_dir: Path | None = None, started: int | None = None) -> No
         web_task = asyncio.create_task(uvi_server.serve())
         log.info("🌐 Web Admin Panel active at: http://%s:%d", config.panel_host, config.panel_port)
 
-        stop_requested = False
-
-        def _trigger_stop() -> None:
-            nonlocal stop_requested
-            stop_requested = True
-            log.info("Stop request received; shutting down...")
-            if fg_task is not None and not fg_task.done():
-                fg_task.cancel()
-
         async def _status_loop() -> None:
             while True:
                 discord_ready = bool(active_bot and getattr(active_bot, "is_ready", lambda: False)())
@@ -308,6 +338,8 @@ async def run_all(run_dir: Path | None = None, started: int | None = None) -> No
                 active_bot = bot2
                 await bot2.start(config.discord_token)
 
+        if stop_requested:
+            return
         stop_task = asyncio.create_task(watch_stop_request(stop_path, _trigger_stop, interval=1.0))
         status_task = asyncio.create_task(_status_loop())
         fg_task = asyncio.create_task(_run_foreground())
@@ -317,6 +349,7 @@ async def run_all(run_dir: Path | None = None, started: int | None = None) -> No
             if not stop_requested:
                 raise
     finally:
+        remove_sigterm()
         for task in (stop_task, status_task, fg_task):
             if task is not None and not task.done():
                 task.cancel()

@@ -22,6 +22,6 @@ yt-dlp>=2026.11.23
 ddgs>=9.16.1,<10
 groq>=1.7.0,<2
 
-# Desktop Control App (System Tray)
-pystray>=0.19.5,<1
-Pillow>=13.0.0,<14
+# Desktop Control App (Windows System Tray)
+pystray>=0.19.5,<1; sys_platform == "win32"
+Pillow>=13.0.0,<14; sys_platform == "win32"

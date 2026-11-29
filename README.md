@@ -110,7 +110,49 @@ Single-file `.exe` packaging (PyInstaller), editing `.env` or API keys directly 
 4. **Discord bot token:** Each PC needs its **own** Discord bot application and token. Running two copies with the same token makes the bot answer twice.
 5. **Ollama GPU support:** NVIDIA and supported AMD GPUs are used automatically; other GPUs may fall back to CPU. See [Ollama's official GPU documentation](https://github.com/ollama/ollama/blob/main/docs/gpu.mdx).
 6. **Cloud privacy note:** `ninerouter`, `edge` TTS, and `groq` STT send data to the cloud. Local `ollama`, local Whisper, and `piper` keep everything on this PC.
-7. **Out of scope:** Linux/macOS installers, CUDA `faster-whisper` (Whisper stays on CPU), and a portable `.exe`.
+7. **Out of scope:** macOS installer, CUDA `faster-whisper` (Whisper stays on CPU), and a portable `.exe`.
+
+---
+
+## 🐧 Running on Linux / Proxmox (headless)
+
+1. **Recommended layout:** One unprivileged **Debian 12** (or **Ubuntu 24.04**) LXC on Proxmox with **2–4 CPU cores**, **4–6 GB RAM**, and **20 GB disk** (add more RAM if Ollama runs in the same container).
+2. **Install apt prerequisites:**
+   - **Ubuntu 24.04:**
+     ```bash
+     sudo apt update && sudo apt install -y python3.12 python3.12-venv git ffmpeg libopus0
+     ```
+   - **Debian 12:**
+     ```bash
+     sudo apt update && sudo apt install -y git ffmpeg libopus0
+     ```
+     Debian 12 ships Python 3.11 and Ubuntu's `deadsnakes` PPA is Ubuntu-only (Ubuntu 22.04 can use `ppa:deadsnakes/ppa`). On Debian 12, install Python 3.12 via [`uv`](https://docs.astral.sh/uv/) (`uv python install 3.12`), `pyenv`, or from source.
+   - `libopus0` is required by `py-cord[voice]` on Linux. `davey`, `PyNaCl`, `faster-whisper`/`ctranslate2`, and `piper-tts`/`onnxruntime` install via prebuilt `manylinux` wheels (no extra build/apt packages needed on x86_64/aarch64). `pystray` and `Pillow` are Windows-only and skipped automatically on Linux.
+3. **Clone & run setup:**
+   ```bash
+   git clone <your-repo-url> /opt/pachinko
+   cd /opt/pachinko
+   ./setup.sh
+   ```
+   `setup.sh` creates `.venv`, installs dependencies (falling back to `requirements-lock.txt` on failure), creates `.env` with `chmod 600`, and runs `setup_models.py` (hardware doctor).
+4. **Edit `.env` & test-run:**
+   - Set `DISCORD_TOKEN` and `GUILD_ID`, plus the doctor's recommended lines (on CPU-only boxes with `<6` cores, it suggests `LLM_PROVIDER=ninerouter`, `LLM_FALLBACK=ollama`, `OLLAMA_MODEL=qwen3:1.7b`, `WHISPER_MODEL=base`, and `STT_PROVIDER=groq`).
+   - Test interactively with `./run.sh` (Ctrl+C to stop).
+5. **Run as a systemd service:**
+   ```bash
+   sudo useradd -r -s /usr/sbin/nologin -d /opt/pachinko pachinko
+   sudo chown -R pachinko:pachinko /opt/pachinko
+   sudo cp deploy/pachinko.service /etc/systemd/system/pachinko.service
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now pachinko
+   ```
+   - View logs: `journalctl -u pachinko -f`
+   - Stop cleanly (`SIGTERM`): `sudo systemctl stop pachinko`
+   - Optional: if Ollama runs on the same host, add `ollama.service` to `After=` in `pachinko.service`.
+6. **Web Admin Panel:** Stays bound to `127.0.0.1:7878` by default. Reach it via SSH port forwarding (`ssh -L 7878:127.0.0.1:7878 user@host`) or Tailscale. If you set `PANEL_HOST=0.0.0.0`, **`PANEL_TOKEN` is required**.
+7. **9router:** Run 9router in the same container bound to `127.0.0.1`, or point `NINEROUTER_BASE_URL` at another machine.
+8. **Discord token:** Never run two copies of Pachinko with the same Discord token.
+9. **Out of scope:** Docker image, GPU passthrough, and a Linux tray/desktop app.
 
 ---
 

@@ -145,7 +145,13 @@ def _candidate_ollama_logs(log_path: str | Path | None = None) -> list[Path]:
             base = Path(local_app) / "Ollama"
             return [base / "server.log", base / "server-1.log"]
         return []
-    return [Path.home() / ".ollama" / "logs" / "server.log", Path("/var/log/ollama/server.log")]
+    paths: list[Path] = []
+    try:
+        paths.append(Path.home() / ".ollama" / "logs" / "server.log")
+    except RuntimeError:
+        pass
+    paths.extend([Path("/var/log/ollama/server.log"), Path("/usr/share/ollama/.ollama/logs/server.log")])
+    return paths
 
 
 def _detect_gpu_from_ollama_log(log_path: str | Path | None = None) -> GpuInfo | None:

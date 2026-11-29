@@ -55,18 +55,28 @@ class _MEMORYSTATUSEX(ctypes.Structure):
     ]
 
 
-def get_total_ram_gb() -> float | None:
-    """Return total physical RAM in GiB on Windows, or None if unavailable."""
-    if sys.platform != "win32":
-        return None
-    try:
-        stat = _MEMORYSTATUSEX()
-        stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
-        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+def get_total_ram_gb(meminfo_path: Path = Path("/proc/meminfo")) -> float | None:
+    """Return total physical RAM in GiB on Windows or Linux, or None if unavailable."""
+    if sys.platform == "win32":
+        try:
+            stat = _MEMORYSTATUSEX()
+            stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                return None
+            return round(stat.ullTotalPhys / (1024**3), 1)
+        except Exception:
             return None
-        return round(stat.ullTotalPhys / (1024**3), 1)
-    except Exception:
-        return None
+    if sys.platform.startswith("linux"):
+        try:
+            for line in meminfo_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("MemTotal:"):
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        return round(int(parts[1]) / (1024 * 1024), 1)
+                    return None
+        except OSError:
+            return None
+    return None
 
 
 def get_free_disk_gb(path: Path = ROOT_DIR) -> float | None:
@@ -80,9 +90,69 @@ def get_free_disk_gb(path: Path = ROOT_DIR) -> float | None:
 _RELATION_PROCESSOR_CORE = 0
 
 
-def get_physical_cpu_cores(threads: int | None = None) -> int:
-    """Return physical CPU core count on Windows, falling back to logical // 2."""
+def _linux_physical_cpu_cores(
+    cpuinfo_path: Path = Path("/proc/cpuinfo"),
+    getaffinity: Callable[[int], set[int]] | None = None,
+) -> int | None:
+    """Return physical CPU cores on Linux via sched_getaffinity + /proc/cpuinfo, or None."""
+    aff_fn = getaffinity if getaffinity is not None else getattr(os, "sched_getaffinity", None)
+    allowed: set[int] | None = None
+    if callable(aff_fn):
+        try:
+            allowed = set(aff_fn(0))
+        except OSError:
+            allowed = None
+
+    pairs: set[tuple[str, str]] = set()
+    seen_procs = 0
+    try:
+        if cpuinfo_path.is_file():
+            text = cpuinfo_path.read_text(encoding="utf-8", errors="ignore")
+            for block in text.strip().split("\n\n"):
+                proc_id: int | None = None
+                phys_id = ""
+                core_id = ""
+                for line in block.splitlines():
+                    if ":" not in line:
+                        continue
+                    k, v = (part.strip() for part in line.split(":", 1))
+                    if k == "processor" and v.isdigit():
+                        proc_id = int(v)
+                    elif k == "physical id":
+                        phys_id = v
+                    elif k == "core id":
+                        core_id = v
+                if proc_id is None:
+                    continue
+                if allowed is not None and proc_id not in allowed:
+                    continue
+                seen_procs += 1
+                if phys_id and core_id:
+                    pairs.add((phys_id, core_id))
+    except OSError:
+        pass
+
+    if pairs:
+        return len(pairs)
+    if allowed:
+        return len(allowed)
+    if seen_procs > 0:
+        return seen_procs
+    return None
+
+
+def get_physical_cpu_cores(
+    threads: int | None = None,
+    *,
+    cpuinfo_path: Path = Path("/proc/cpuinfo"),
+    getaffinity: Callable[[int], set[int]] | None = None,
+) -> int:
+    """Return physical CPU core count on Windows or Linux, falling back to logical // 2."""
     logical = (os.cpu_count() or 0) if threads is None else threads
+    if sys.platform.startswith("linux"):
+        cores = _linux_physical_cpu_cores(cpuinfo_path=cpuinfo_path, getaffinity=getaffinity)
+        if cores is not None:
+            return cores
     if sys.platform == "win32":
         try:
             fn = ctypes.windll.kernel32.GetLogicalProcessorInformationEx
@@ -136,7 +206,7 @@ def recommend_profile(hw: HardwareInfo) -> ModelProfile:
             "OLLAMA_MODEL=qwen3:1.7b",
         ]
         if suggest_groq:
-            env_lines.append("STT_PROVIDER=groq")
+            env_lines.extend(["WHISPER_MODEL=base", "STT_PROVIDER=groq"])
         return ModelProfile(
             tier="low",
             label="9router (cloud) main + small local Ollama fallback (qwen3:1.7b)",
@@ -155,7 +225,7 @@ def recommend_profile(hw: HardwareInfo) -> ModelProfile:
             "OLLAMA_MODEL=qwen3-8k",
         ]
         if suggest_groq:
-            env_lines.append("STT_PROVIDER=groq")
+            env_lines.extend(["WHISPER_MODEL=base", "STT_PROVIDER=groq"])
         return ModelProfile(
             tier="high",
             label="Local Ollama (qwen3-8k: qwen3:8b, num_ctx 8192)",
@@ -227,7 +297,7 @@ def format_doctor_report(hw: HardwareInfo, profile: ModelProfile) -> str:
         lines.append("  (Also set NINEROUTER_API_KEY and NINEROUTER_MODEL in .env.)")
         lines.append("  (Install and run 9router first: https://github.com/decolua/9router — otherwise the bot falls back to the small Ollama model.)")
     if profile.suggest_groq_stt:
-        lines.append("  (CPU < 6 cores: also set GROQ_API_KEY in .env for cloud STT.)")
+        lines.append("  (CPU < 6 cores: set GROQ_API_KEY in .env for cloud STT, or use WHISPER_MODEL=base for lighter local Whisper.)")
 
     lines.append("")
     lines.append("Ollama commands:")
@@ -247,7 +317,8 @@ def maybe_install_model(
 ) -> bool:
     """Optionally pull/create the recommended Ollama model. Returns True if commands succeeded."""
     if which("ollama") is None:
-        print_fn("[INFO] Ollama is not installed. Install with: winget install Ollama.Ollama")
+        hint = "winget install Ollama.Ollama" if sys.platform == "win32" else "https://ollama.com/download/linux"
+        print_fn(f"[INFO] Ollama is not installed. Install with: {hint}")
         return False
 
     try:
@@ -282,7 +353,8 @@ async def main() -> None:
     print()
 
     ffmpeg_ok = shutil.which("ffmpeg") is not None
-    print(f"[{'OK' if ffmpeg_ok else '!!'}] FFmpeg on PATH: {'Found' if ffmpeg_ok else 'NOT INSTALLED (winget install Gyan.FFmpeg)'}")
+    ffmpeg_hint = "winget install Gyan.FFmpeg" if sys.platform == "win32" else "sudo apt install ffmpeg"
+    print(f"[{'OK' if ffmpeg_ok else '!!'}] FFmpeg on PATH: {'Found' if ffmpeg_ok else f'NOT INSTALLED ({ffmpeg_hint})'}")
 
     # 1. Download local offline Indonesian Piper voice
     tts = TTSEngine()
@@ -308,7 +380,8 @@ async def main() -> None:
 
     print()
     maybe_install_model(profile, root_dir=ROOT_DIR)
-    print("\nDone! Fill in DISCORD_TOKEN in .env, then double-click Pachinko.lnk (or Pachinko.pyw).")
+    next_step = "double-click Pachinko.lnk (or Pachinko.pyw)." if sys.platform == "win32" else "run ./run.sh (or start the systemd service)."
+    print(f"\nDone! Fill in DISCORD_TOKEN in .env, then {next_step}")
 
 
 if __name__ == "__main__":

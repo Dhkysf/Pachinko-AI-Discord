@@ -84,7 +84,7 @@ def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
-def _process_info(pid: int) -> tuple[bool, float | None]:
+def _process_info(pid: int, *, proc_root: Path = Path("/proc")) -> tuple[bool, float | None]:
     """Return (is_live_python, creation_unix_ts_or_none) for pid."""
     if sys.platform == "win32":
         global _KERNEL32
@@ -143,7 +143,7 @@ def _process_info(pid: int) -> tuple[bool, float | None]:
         return False, None
     except PermissionError:
         return True, None
-    comm = Path(f"/proc/{pid}/comm")
+    comm = proc_root / str(pid) / "comm"
     if comm.exists():
         try:
             return "python" in comm.read_text(encoding="utf-8", errors="ignore").lower(), None
