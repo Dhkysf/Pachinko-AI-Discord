@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 from app.process import (
     STATE_ALREADY_RUNNING,
     STATE_CRASHED,
+    STATE_LOGIN_FAILED,
     STATE_RUNNING,
     STATE_STARTING,
     STATE_STOPPED,
@@ -27,6 +28,7 @@ STATUS_COLORS: dict[str, str] = {
     STATE_STOPPED: "#9ca3af",
     STATE_CRASHED: "#ef4444",
     STATE_ALREADY_RUNNING: "#ef4444",
+    STATE_LOGIN_FAILED: "#ef4444",
 }
 
 _FONT_CANDIDATES = ("segoeuib.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf")
@@ -144,7 +146,7 @@ class TrayController:
         )
 
     def _can_start(self) -> bool:
-        return self._state in (STATE_STOPPED, STATE_CRASHED) and not self._external
+        return self._state in (STATE_STOPPED, STATE_CRASHED, STATE_LOGIN_FAILED) and not self._external
 
     def _can_stop(self) -> bool:
         return self._state in (STATE_RUNNING, STATE_STARTING, STATE_ALREADY_RUNNING) or self._external

@@ -23,6 +23,7 @@ from core.bus import EventBus
 from core.hardware import format_gpu_line, get_gpu_snapshot_async
 from core.runtime import (
     EXIT_ALREADY_RUNNING,
+    EXIT_CONFIG,
     EXIT_CRASH,
     EXIT_OK,
     acquire_lock,
@@ -266,7 +267,7 @@ async def run_all(run_dir: Path | None = None, started: int | None = None) -> No
                 last_prov, last_mod, fb_active = (
                     llm.status_snapshot() if llm is not None else (config.llm_provider, config.active_model(), False)
                 )
-                state = "running" if (discord_ready or not config.discord_token) else "starting"
+                state = "running" if discord_ready else "starting"
                 gpu_snap = await get_gpu_snapshot_async(
                     config.ollama_base_url,
                     log_path=config.ollama_log_path or None,
@@ -290,10 +291,8 @@ async def run_all(run_dir: Path | None = None, started: int | None = None) -> No
 
         async def _run_foreground() -> None:
             nonlocal active_bot
-            if not config.discord_token:
-                log.warning("DISCORD_TOKEN is not set in .env — running Web Panel & Playground mode only.")
-                await web_task
-                return
+            if not (config.discord_token or "").strip():
+                raise discord.LoginFailure("DISCORD_TOKEN is not set")
 
             bot = build_discord_bot(
                 store=store,
@@ -405,9 +404,14 @@ def main() -> int:
         return EXIT_ALREADY_RUNNING
 
     try:
+        if not (config.discord_token or "").strip():
+            raise discord.LoginFailure("DISCORD_TOKEN is not set")
         asyncio.run(run_all(run_dir=run_dir, started=started))
         log.info("Pachinko stopped safely.")
         return EXIT_OK
+    except discord.LoginFailure:
+        log.error("Discord login failed: check DISCORD_TOKEN in .env")
+        return EXIT_CONFIG
     except KeyboardInterrupt:
         log.info("Pachinko stopped safely.")
         return EXIT_OK

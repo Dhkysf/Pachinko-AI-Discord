@@ -30,6 +30,7 @@ from app.process import (
     MODEL_SETTING_KEY,
     STATE_ALREADY_RUNNING,
     STATE_CRASHED,
+    STATE_LOGIN_FAILED,
     STATE_RUNNING,
     STATE_STARTING,
     STATE_STOPPED,
@@ -891,7 +892,7 @@ class PachinkoControlApp:
         self.root.quit()
 
     def _update_buttons(self, status: BotStatus) -> None:
-        can_start = (not self._busy) and status.state in (STATE_STOPPED, STATE_CRASHED) and not status.external
+        can_start = (not self._busy) and status.state in (STATE_STOPPED, STATE_CRASHED, STATE_LOGIN_FAILED) and not status.external
         can_stop = (not self._busy) and (
             status.state in (STATE_RUNNING, STATE_STARTING, STATE_ALREADY_RUNNING) or status.external
         )
@@ -924,6 +925,8 @@ class PachinkoControlApp:
             self.tray.update(status)
             if status.state == STATE_CRASHED and prev.state != STATE_CRASHED:
                 self.tray.notify("Pachinko bot crashed. Check logs or copy diagnostics.")
+            elif status.state == STATE_LOGIN_FAILED and prev.state != STATE_LOGIN_FAILED:
+                self.tray.notify("Discord login failed. Check DISCORD_TOKEN in .env.")
             elif (
                 prev.llm_ok
                 and not status.llm_ok
@@ -942,7 +945,7 @@ class PachinkoControlApp:
                         args=(env["ollama_base_url"], model, env["ollama_keep_alive"]),
                         daemon=True,
                     ).start()
-        elif status.state in (STATE_STOPPED, STATE_CRASHED) and not status.external:
+        elif status.state in (STATE_STOPPED, STATE_CRASHED, STATE_LOGIN_FAILED) and not status.external:
             self._warmed_run_key = None
 
     def _refresh_logs(self, *, force: bool = False) -> None:

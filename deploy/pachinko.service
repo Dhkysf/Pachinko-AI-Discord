@@ -14,6 +14,7 @@ WorkingDirectory=/opt/pachinko
 ExecStart=/opt/pachinko/.venv/bin/python main.py
 Restart=on-failure
 RestartSec=10
+RestartPreventExitStatus=78
 KillSignal=SIGTERM
 TimeoutStopSec=30
 Environment=PYTHONUNBUFFERED=1

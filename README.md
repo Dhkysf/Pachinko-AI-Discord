@@ -116,13 +116,13 @@ Single-file `.exe` packaging (PyInstaller), editing `.env` or API keys directly 
 
 ## 🐧 Running on Linux / Proxmox (headless)
 
-1. **Recommended layout:** One unprivileged **Debian 12** (or **Ubuntu 24.04**) LXC on Proxmox with **2–4 CPU cores**, **4–6 GB RAM**, and **20 GB disk** (add more RAM if Ollama runs in the same container).
+1. **Recommended layout:** One unprivileged **Ubuntu 24.04** LXC on Proxmox (Python 3.12 built in) with **2–4 CPU cores**, **4–6 GB RAM**, and **20 GB disk** (add more RAM if Ollama runs in the same container). **Debian 12** also works, but is harder because Python 3.12 must be installed manually.
 2. **Install apt prerequisites:**
-   - **Ubuntu 24.04:**
+   - **Ubuntu 24.04 (recommended — Python 3.12 built in):**
      ```bash
      sudo apt update && sudo apt install -y python3.12 python3.12-venv git ffmpeg libopus0
      ```
-   - **Debian 12:**
+   - **Debian 12 (harder — needs manual Python 3.12):**
      ```bash
      sudo apt update && sudo apt install -y git ffmpeg libopus0
      ```
@@ -182,4 +182,4 @@ Double-click **`check.bat`** (or run `.venv\Scripts\python.exe -m compileall -q 
 - **Single-instance lock:** `data/run/bot.lock` (`pid`, `started`). Removed on clean exit; stale locks are replaced.
 - **Status file:** `data/run/status.json` (updated on start and every 10 s with `state`, `pid`, `started`, `discord_ready`, `voice_sessions`, `llm_ok`, `llm_provider`, `llm_model`, `ollama_model`, `llm_last_provider`, `llm_last_model`, `llm_fallback_active`). Removed on clean exit.
 - **Stop request:** Create `data/run/stop.request` to trigger a clean shutdown (deleted automatically).
-- **Exit codes:** `0` clean stop, `3` already running, `1` crash.
+- **Exit codes:** `0` clean stop, `3` already running, `78` login/config error (check `DISCORD_TOKEN`), `1` crash.

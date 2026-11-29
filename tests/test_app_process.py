@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 from app.process import (
     STATE_ALREADY_RUNNING,
     STATE_CRASHED,
+    STATE_LOGIN_FAILED,
     STATE_RUNNING,
     STATE_STARTING,
     STATE_STOPPED,
@@ -26,7 +27,7 @@ from app.process import (
     save_settings,
     tail_log_lines,
 )
-from core.runtime import EXIT_ALREADY_RUNNING, EXIT_CRASH
+from core.runtime import EXIT_ALREADY_RUNNING, EXIT_CONFIG, EXIT_CRASH
 
 _FAKE_BOT_SCRIPT = """\
 import os, sys, time
@@ -50,6 +51,8 @@ count_file.write_text(str(prev + 1), encoding="utf-8")
 
 if mode == "exit3":
     sys.exit(3)
+elif mode == "exit78":
+    sys.exit(78)
 
 started = int(time.time())
 ok, _ = acquire_lock(lock_path, started=started)
@@ -153,6 +156,22 @@ class TestAppProcessManager(unittest.TestCase):
         self.assertTrue(mgr.start())
         self.assertTrue(_wait_until(lambda: mgr.poll().state == STATE_ALREADY_RUNNING))
         self.assertEqual(mgr.poll().exit_code, EXIT_ALREADY_RUNNING)
+
+    def test_exit_code_78_login_failed_no_auto_restart(self) -> None:
+        mgr = BotProcessManager(
+            self.repo_root,
+            data_dir=self.tmp_dir,
+            bot_cmd=self._cmd("exit78"),
+            auto_restart=True,
+            max_restarts=3,
+        )
+        self.assertTrue(mgr.start())
+        self.assertTrue(_wait_until(lambda: mgr.poll().state == STATE_LOGIN_FAILED))
+        st = mgr.poll()
+        self.assertEqual(st.state, "Login failed - check DISCORD_TOKEN")
+        self.assertEqual(st.exit_code, EXIT_CONFIG)
+        starts = int((self.tmp_dir / "run" / "starts.count").read_text(encoding="utf-8"))
+        self.assertEqual(starts, 1)
 
     def test_external_bot_detection_and_stop(self) -> None:
         ext = subprocess.Popen(

@@ -293,10 +293,21 @@ class TestSigtermShutdown(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(captured_cb), 1)
                 captured_cb[0]()  # type: ignore[operator]
 
+            async def _fake_bot_start(_token: str) -> None:
+                await asyncio.get_running_loop().create_future()
+
+            fake_bot = SimpleNamespace(
+                start=_fake_bot_start,
+                close=mock.AsyncMock(),
+                is_closed=lambda: False,
+                voice_sessions={},
+            )
+
             patches = [
-                mock.patch.object(main_mod.config, "discord_token", ""),
+                mock.patch.object(main_mod.config, "discord_token", "fake-token"),
                 mock.patch.object(main_mod.config, "db_path", Path(tmp) / "test.db"),
                 mock.patch("main.install_sigterm_handler", side_effect=_fake_install_sigterm),
+                mock.patch("main.build_discord_bot", return_value=fake_bot),
                 mock.patch("main.migrate_legacy_db"),
                 mock.patch("main.migrate_person_topic_notes", new=_noop_async),
                 mock.patch("main.migrate_fact_duplicates", new=_noop_async),
@@ -326,6 +337,119 @@ class TestSigtermShutdown(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(cleanup_calls, 1)
             self.assertFalse((run_dir / "status.json").exists())
+
+
+class TestDiscordLoginFailure(unittest.TestCase):
+    def test_main_login_failure_exits_78_logs_one_line_without_token_and_cleans_up(self) -> None:
+        import discord
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            secret_token = "SUPER_SECRET_FAKE_TOKEN_12345"
+
+            class _FakeStore:
+                def __init__(self, *_a, **_kw) -> None:
+                    pass
+
+                async def init(self) -> None:
+                    return None
+
+                async def close(self) -> None:
+                    return None
+
+            class _FakeUviServer:
+                def __init__(self, _cfg) -> None:
+                    self.should_exit = False
+
+                async def serve(self) -> None:
+                    while not self.should_exit:
+                        await asyncio.sleep(0.02)
+
+            async def _noop_async(*_a, **_kw) -> None:
+                return None
+
+            fake_llm = SimpleNamespace(
+                check_health=mock.AsyncMock(return_value=True),
+                status_snapshot=lambda: ("ninerouter", "m", False),
+                last_ok=True,
+                close=mock.AsyncMock(),
+            )
+            fake_bot = SimpleNamespace(
+                start=mock.AsyncMock(side_effect=discord.LoginFailure("Improper token has been passed.")),
+                close=mock.AsyncMock(),
+                is_closed=lambda: False,
+                voice_sessions={},
+            )
+
+            patches = [
+                mock.patch("main.DATA_DIR", data_dir),
+                mock.patch("main.setup_logging"),
+                mock.patch("main.pop_startup_warnings", return_value=[]),
+                mock.patch.object(main_mod.config, "discord_token", secret_token),
+                mock.patch.object(main_mod.config, "db_path", data_dir / "test.db"),
+                mock.patch("main.migrate_legacy_db"),
+                mock.patch("main.migrate_person_topic_notes", new=_noop_async),
+                mock.patch("main.migrate_fact_duplicates", new=_noop_async),
+                mock.patch("main.Store", _FakeStore),
+                mock.patch("main.ProfileManager", return_value=SimpleNamespace(reload=mock.AsyncMock(return_value=SimpleNamespace(half_life_mins=45.0)))),
+                mock.patch("main.HeartEngine", return_value=SimpleNamespace(load=mock.AsyncMock())),
+                mock.patch("main.MemoryManager", return_value=SimpleNamespace()),
+                mock.patch("main.ActionGate", return_value=SimpleNamespace(load=mock.AsyncMock())),
+                mock.patch("main.SingingEngine", return_value=SimpleNamespace(start=lambda: None, stop=mock.AsyncMock(), enqueue=mock.AsyncMock())),
+                mock.patch("main.ToolBox", return_value=SimpleNamespace()),
+                mock.patch("main.LLMClient", return_value=fake_llm),
+                mock.patch("main.TriageEngine", return_value=SimpleNamespace()),
+                mock.patch("main.BrainRunner", return_value=SimpleNamespace()),
+                mock.patch("main.STTEngine", return_value=SimpleNamespace(close=mock.AsyncMock())),
+                mock.patch("main.TTSEngine", return_value=SimpleNamespace(close=mock.AsyncMock())),
+                mock.patch("main.EconomyAndPlay", return_value=SimpleNamespace()),
+                mock.patch("main.create_web_app", return_value=SimpleNamespace()),
+                mock.patch("main.uvicorn.Config", return_value=SimpleNamespace()),
+                mock.patch("main.uvicorn.Server", _FakeUviServer),
+                mock.patch("main.build_discord_bot", return_value=fake_bot),
+            ]
+            with contextlib.ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                with self.assertLogs("pachinko", level="ERROR") as cm:
+                    rc = main_mod.main()
+
+            self.assertEqual(rc, 78)
+            self.assertEqual(len(cm.records), 1)
+            self.assertEqual(cm.records[0].getMessage(), "Discord login failed: check DISCORD_TOKEN in .env")
+            self.assertIsNone(cm.records[0].exc_info)
+            self.assertNotIn(secret_token, "\n".join(cm.output))
+            self.assertFalse((data_dir / "run" / "bot.lock").exists())
+            self.assertFalse((data_dir / "run" / "status.json").exists())
+
+    def test_main_missing_token_exits_78_without_starting_bot_and_cleans_up(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            mock_build_bot = mock.MagicMock()
+            patches = [
+                mock.patch("main.DATA_DIR", data_dir),
+                mock.patch("main.setup_logging"),
+                mock.patch("main.pop_startup_warnings", return_value=[]),
+                mock.patch.object(main_mod.config, "discord_token", "   "),
+                mock.patch("main.build_discord_bot", mock_build_bot),
+            ]
+            with contextlib.ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                with self.assertLogs("pachinko", level="ERROR") as cm:
+                    rc = main_mod.main()
+
+            self.assertEqual(rc, 78)
+            mock_build_bot.assert_not_called()
+            self.assertEqual(len(cm.records), 1)
+            self.assertEqual(cm.records[0].getMessage(), "Discord login failed: check DISCORD_TOKEN in .env")
+            self.assertIsNone(cm.records[0].exc_info)
+            self.assertFalse((data_dir / "run" / "bot.lock").exists())
+            self.assertFalse((data_dir / "run" / "status.json").exists())
+
+    def test_service_prevents_restart_on_exit_78(self) -> None:
+        service_text = (REPO_ROOT / "deploy/pachinko.service").read_text(encoding="utf-8")
+        self.assertIn("RestartPreventExitStatus=78", service_text)
 
 
 if __name__ == "__main__":

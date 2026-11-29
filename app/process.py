@@ -16,6 +16,7 @@ from dotenv import dotenv_values
 
 from core.runtime import (
     EXIT_ALREADY_RUNNING,
+    EXIT_CONFIG,
     EXIT_OK,
     atomic_write_json,
     check_python_pid,
@@ -28,6 +29,7 @@ STATE_RUNNING = "Running"
 STATE_STOPPING = "Stopping"
 STATE_CRASHED = "Crashed"
 STATE_ALREADY_RUNNING = "Already running"
+STATE_LOGIN_FAILED = "Login failed - check DISCORD_TOKEN"
 
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -572,6 +574,8 @@ class BotProcessManager:
                     self._terminal_state = STATE_STOPPED
                 elif rc == EXIT_ALREADY_RUNNING:
                     self._terminal_state = STATE_ALREADY_RUNNING
+                elif rc == EXIT_CONFIG:
+                    self._terminal_state = STATE_LOGIN_FAILED
                 else:
                     now = self._clock()
                     cutoff = now - self.restart_window_sec
